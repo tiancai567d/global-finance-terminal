@@ -1,0 +1,121 @@
+# Global Finance Terminal — 全球金融终端（可独立部署便携版）
+
+纯静态、无后端、无付费 Key、无模拟数据的金融控制台。
+同一套源码可在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 免费部署，
+手机与电脑均可访问。
+
+## 目录结构
+
+```
+global-finance-terminal/
+  index.html                 结构（只含结构与挂载点，不含业务数据）
+  assets/
+    css/style.css            深色金融终端样式，手机优先
+    js/config.js             所有币种 / 标的 / API 端点集中配置
+    js/api.js                数据接口层：每个来源一个函数，带超时与失败处理
+    js/app.js                业务逻辑：换算、自选、持仓、预警、排行、市场时钟
+    js/charts.js             TradingView widget 封装
+  README.md                  本文件
+  CHECK.md                   本地自查记录
+../shared/                   共享组件（见 ../shared/README.md）
+  css/base.css
+  js/utils.js
+```
+
+前端 / 接口 / 业务逻辑已分离：改币种或 API 只改 `config.js`；
+换数据源只改 `api.js`；改界面只改 `index.html` / `style.css`。
+
+## 部署（四选一，约 5–10 分钟，均免费）
+
+> 重要：本项目引用 `../shared/`（`../shared/css/base.css` 与 `../shared/js/utils.js`）。
+> 部署时必须把 `shared/` 一起上传（与项目文件夹同级），
+> 或按 `../shared/README.md` 方式 B 把共享文件复制进项目内并改成本地路径。
+> 只单独上传 `global-finance-terminal/` 文件夹会导致样式与工具脚本 404。
+
+### 方式 1 — GitHub Pages（推荐，最简单）
+
+1. 在 GitHub 新建公开仓库，例如 `finance-terminal`。
+2. 把 `projects/` 下的 `global-finance-terminal/` 与 `shared/` 一起推到仓库根目录
+   （仓库根目录应同时有 `global-finance-terminal/` 与 `shared/`）。
+3. GitHub → Settings → Pages → Source 选 `Deploy from a branch`，分支 `main`，目录 `/ (root)`，保存。
+4. 等 1–2 分钟，访问 `https://<用户名>.github.io/finance-terminal/global-finance-terminal/`
+   （仓库名不同则路径不同）。
+
+### 方式 2 — Vercel
+
+1. 打开 <https://vercel.com>，用 GitHub 登录，Import 上述仓库。
+2. Framework Preset 选 `Other`，Root Directory 留空（仓库根目录），直接 Deploy。
+3. 得到 `https://<项目>.vercel.app`，再加路径 `/global-finance-terminal/` 访问。
+
+### 方式 3 — Netlify
+
+1. 打开 <https://app.netlify.com>，Add new site → Import an existing project，选上述仓库。
+2. Build command 留空，Publish directory 留空（或填 `.`），Deploy。
+3. 得到 `https://<项目>.netlify.app`，再加路径 `/global-finance-terminal/` 访问。
+   也可以直接把 `global-finance-terminal/` + `shared/` 拖进 Netlify Drop 部署。
+
+### 方式 4 — Cloudflare Pages
+
+1. 打开 Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git，选上述仓库。
+2. Framework preset 选 `None`，Build command 留空，Build output directory 留空，Save and Deploy。
+3. 得到 `https://<项目>.pages.dev`，再加路径 `/global-finance-terminal/` 访问。
+
+### 本地预览
+
+```bash
+cd global-finance-terminal
+python3 -m http.server 8000
+# 打开 http://localhost:8000/
+```
+
+注意：直接双击 `index.html` 用 `file://` 打开时，`fetch` 跨域与模块加载可能受限，
+请务必用上面本地服务或线上静态托管访问。
+
+## 自定义域名（预留）
+
+- 部署后在对应平台绑定域名：GitHub Pages 在仓库 Settings → Pages → Custom domain；
+  Vercel / Netlify / Cloudflare Pages 在项目 Settings → Domains / Custom domains 中添加。
+- 在域名 DNS 商处加一条 `CNAME` 指向平台给出的地址（如 `<用户名>.github.io` /
+  `cname.vercel-dns.com` / 平台分配的 Netlify / Pages 域名），等 DNS 生效即可。
+- 平台一般自动签发免费 HTTPS 证书，无需另外购买。
+- 本项目不写死任何域名，换域名只需在平台改绑定，无需改代码。
+
+## 数据接口清单与限额
+
+| 数据 | 接口 | Key | 限额 / 说明 |
+|---|---|---|---|
+| 汇率 | Frankfurter `api.frankfurter.dev/v1/latest`（ECB 汇率） | 免 Key | 免费公开接口；失败自动切备用 |
+| 汇率备用 | open.er-api.com `open.er-api.com/v6/latest/USD` | 免 Key | 免费公开接口 |
+| 加密货币价格/涨跌 | CoinGecko `api/v3/simple/price` | 免 Key | 免费版约 5–15 次/分钟；超限会显示不可用，刷新间隔已设 60 秒 |
+| 加密货币排行 | CoinGecko `api/v3/coins/markets` | 免 Key | 同上 |
+| 黄金/白银 | gold-api.com `api.gold-api.com/price/XAU`、`.../XAG` | 免 Key | 免费公开接口；限流/失败时显示不可用 |
+| 股票/指数/原油/美元指数 | TradingView 免费 embed widgets（Ticker Tape / Advanced Chart / Symbol Overview） | 免 Key | 由 TradingView 提供行情；需能访问 tradingview.com / s3.tradingview.com |
+
+## 已知限制（诚实说明）
+
+1. **未用 XE**：XE 没有免费公开 API，故汇率用 Frankfurter (ECB) + er-api 备用，未接入 XE。
+2. **美股实时行情无免费免 Key 直连 API**：标普 500、纳斯达克、美元指数、原油的价格与 K 线
+   由 TradingView 免费 widget 展示；本页不伪造这些标的的数字价格，持仓估值也只对
+   CoinGecko / gold-api 能取到价的标的生效。
+3. **金价接口可能限流**：gold-api 失败时黄金/白银显示“不可用”+原因，不用模拟价代替。
+4. **CoinGecko 免费版有频率限制**：频繁手动刷新可能触发限流，页面会显示不可用，请等 1 分钟再试。
+5. **预警只在页面打开时生效**：关闭页面/浏览器后不监控；纯静态站点无法后台监控，
+   如需后台监控需另加后端、定时任务或第三方监控服务。
+6. **市场时钟为粗算**：按常规交易时段与周一至周五判断，未计入午休、节假日与夏令时调整。
+7. **TradingView 依赖外网**：如无法访问 TradingView，图表与行情条会显示加载失败，汇率/加密货币功能不受影响。
+
+## 后续扩展：统一门户如何接入
+
+只需把本项目文件夹作为子路径挂到门户下，例如门户根目录放：
+
+```
+portal/
+  index.html            门户首页（链接到各工具）
+  finance/              ← 把 global-finance-terminal/ 整个文件夹复制/改名为 finance/
+  shared/               ← 共享组件保持与各项目同级，或按方式 B 复制进各项目
+  <其他工具>/
+```
+
+- 门户首页加一个卡片链接到 `/finance/` 即可，无需改本项目代码。
+- 多个工具共享 `../shared/`（base.css / utils.js），新工具按 `shared/README.md` 引用即可。
+- 如需统一导航栏/页脚，后续可在 `shared/` 增加 `nav.html` / `header.js` 再由各项目引用。

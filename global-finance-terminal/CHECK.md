@@ -1,0 +1,54 @@
+# CHECK.md — 本地自查记录（2026-11-24）
+
+自查方法：`cd ~/workspace/projects && python3 -m http.server 8123`，
+再用 `curl` 逐个检查；JS 用 `node --check`；外部 API 用 `curl` 直接验证。
+
+## 1. 本地 HTTP 检查（全部通过）
+
+| 文件 | HTTP | 结果 |
+|---|---|---|
+| `global-finance-terminal/` | 200 | 通过 |
+| `global-finance-terminal/index.html` | 200 | 通过 |
+| `global-finance-terminal/assets/css/style.css` | 200 | 通过 |
+| `global-finance-terminal/assets/js/config.js` | 200 | 通过 |
+| `global-finance-terminal/assets/js/api.js` | 200 | 通过 |
+| `global-finance-terminal/assets/js/app.js` | 200 | 通过 |
+| `global-finance-terminal/assets/js/charts.js` | 200 | 通过 |
+| `shared/css/base.css` | 200 | 通过 |
+| `shared/js/utils.js` | 200 | 通过 |
+| `shared/README.md` | 200 | 通过 |
+| `global-finance-terminal/README.md` | 200 | 通过 |
+
+注：服务根目录为 `~/workspace/projects`，这样 `index.html` 引用的
+`../shared/css/base.css` 与 `../shared/js/utils.js` 才能解析。
+部署时须把 `shared/` 与项目文件夹同级一起上传（README 已说明）。
+
+## 2. JS 语法检查（全部通过）
+
+`node --check` 通过：`shared/js/utils.js`、`assets/js/config.js`、
+`assets/js/api.js`、`assets/js/app.js`、`assets/js/charts.js`。
+
+## 3. 无硬编码假价格 / 无 TODO 占位价格（通过）
+
+`grep -rn "TODO|FIXME|模拟|fake price|12345|99999"` 仅命中 4 处声明性文字，
+均为“不使用模拟数据 / 未用模拟价代替”的说明，无任何硬编码价格、无 TODO 占位。
+
+## 4. 外部数据源实测（检查当时均可达）
+
+| 来源 | URL | 检查结果 |
+|---|---|---|
+| Frankfurter | https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY,EUR | 通过，返回 `date 2026-11-23`，USD/CNY 6.6647（检查时实时值，未写入代码） |
+| CoinGecko | https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true | 通过，返回 BTC / ETH 价格与 24h 涨跌（检查时实时值，未写入代码） |
+| gold-api | https://api.gold-api.com/price/XAU | 通过，返回 XAU 价格（检查时实时值，未写入代码） |
+| er-api（备用汇率） | https://open.er-api.com/v6/latest/USD | 通过，HTTP 200 |
+
+以上价格仅为自查当时的实测快照，不作为页面默认值；页面每次打开均重新请求接口。
+
+## 5. 未在本地验证的项（需上线/浏览器中确认）
+
+- TradingView widgets（Ticker Tape / Advanced Chart / Symbol Overview）：
+  需在浏览器打开页面确认渲染，本地 `curl` 只能确认脚本 URL 存在，无法确认 widget 渲染。
+  如无法访问 tradingview.com，页面会显示加载失败提示，不影响汇率/加密货币功能。
+- 浏览器通知（Notification API）与 localStorage 持久化：需在真实浏览器中操作确认。
+- CoinGecko 免费版频率限制：60 秒自动刷新已设为保守间隔，频繁手动刷新仍可能触发限流，
+  届时页面显示“不可用”，属预期行为。
