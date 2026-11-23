@@ -139,3 +139,123 @@ Cloudflare Pages 任一平台真实部署过（本机未登录 GitHub，无远�
    浏览器通知弹出，均未在真实浏览器中验证，需 Tom 打开页面确认。
 5. 美股/指数/原油的直连数字行情：无免费免 Key 接口，仍依赖 TradingView widget；
    市场时钟为粗算（未计午休/节假日/夏令时）。
+
+---
+
+# Muse 脱离测试 v3 重测（2026-11-24 03:22 CST，2026-11-23T19:22:16Z）
+
+假设与 v2 相同：今天永久停止使用 Muse，只用便携版源码 + 公开互联网。
+分级：**已实现 / 部分实现 / 无法实现**。计划中的功能不算完成。
+本文件价格均为测试当时的实测快照，未写入代码；页面每次打开均重新请求接口。
+
+## 测试结果总览（v3）
+
+| # | 项目 | 分级 |
+|---|---|---|
+| 1 | 正常打开 | 已实现（本地 20 文件 200；TradingView 渲染未在真实浏览器验证） |
+| 2 | 获取行情 | 部分实现（主接口全通；Binance 备用 451 被拒；股票/指数无直连数字价） |
+| 3 | 换算汇率 | 已实现 |
+| 4 | 保存和恢复自选列表 | 部分实现（核心往返 + v1→v2 迁移 + 重复导入去重均已验证；浏览器持久化未实测） |
+| 5 | 计算持仓盈亏 | 已实现（计算逻辑；真实 Space 备份持仓迁移验证通过） |
+| 6 | 设置和触发预警 | 部分实现（判定逻辑 + 编辑/暂停已实现；关闭页面后无法触发） |
+| 7 | 独立部署和更新 | 部分实现（打包脚本验证通过，deploy/ 已同步；线上部署未实测） |
+
+## 1. 正常打开 — 已实现（有保留）
+
+证据：`python3 -m http.server 8125` + curl，20 个文件全部 HTTP 200
+（含新增的 `shared/data/symbols.json`、`assets/data/symbols.json`、
+`shared/specs/finance-terminal-v2.md`、`tests/finance-core-v3.test.js`）。
+两份 symbols.json 内容完全一致（`diff` 无差异）。
+保留：本地 http.server 只是模拟静态托管；TradingView widget 需在真实浏览器
+确认渲染；直接双击 `index.html` 用 `file://` 打开时 fetch 可能受限，须用本地
+服务或线上静态托管访问。
+
+## 2. 获取行情 — 部分实现
+
+测试当时 curl 实测：
+
+| 来源 | 结果 |
+|---|---|
+| Frankfurter `api.frankfurter.dev/v1/latest?base=USD` | 通过，`date 2026-11-23`，USD/CNY 6.6647 |
+| CoinGecko simple/price（BTC） | 通过，HTTP 200 |
+| gold-api XAU | 通过，HTTP 200 |
+| er-api 备用汇率 | 通过，HTTP 200 |
+| TradingView 图表脚本 | 通过，HTTP 200 |
+| **Binance 备用 `api.binance.com/api/v3/ticker/price?symbol=BTCUSDT`** | **失败：HTTP 451 地域限制（与 v2 结论一致）** |
+
+新增限制（v3 诚实说明）：便携版指数/美股/中国股票/香港股票/原油**没有直连数字价**，
+列表行显示“图表查看”，详情页看 TradingView 图表；排行榜只排有涨跌幅数据的标的
+（实际为加密货币），其余分类筛选时明确显示“该分类暂无涨跌幅数据”。
+Space 版有“金融报价服务”直连报价源，不受此限制。目录搜索本身不产生价格。
+
+## 3. 换算汇率 — 已实现
+
+`convertCurrency` 语义未变（v2 测试 5 组仍通过）；实测 Frankfurter USD/CNY 6.6647。
+换算逻辑在 `shared/js/finance-core.js`，浏览器与 Node 共用同一函数。
+汇率本身仍依赖 Frankfurter / er-api 实时取数（见第 2 条），取不到时页面显示不可用。
+
+## 4. 保存和恢复自选列表 — 部分实现
+
+核心已验证（`node tests/finance-core.test.js` 36 组 + `node tests/finance-core-v3.test.js` 75 组，
+全部通过），其中：
+
+- JSON 往返（v2 对象格式）、CSV 往返、坏文件拒绝；
+- v1→v2 迁移 10 组：自选字符串转对象并补分类、预警 done/active 转 status、设置补默认值；
+- 真实 Space 备份 `docs/backup-space-v1-20261124.json` 迁移验证通过：自选 5 条
+  （USD/CNY、ethereum、solana、ripple、bitcoin，分类正确）、持仓 BTC-USD→bitcoin qty 1 cost 65000；
+- 合并去重导入：首次导入自选 5 + 持仓 1，**重复导入同一份备份 imported 0**（去重回归通过）。
+
+未实测：浏览器内 localStorage 持久化、文件选择框的真实操作、7 分类展开/收起/排序、
+详情页与搜索框的真实操作（无浏览器实测环境），故本项为部分实现，核心逻辑已实现、
+浏览器端操作待 Tom 打开页面确认。
+
+## 5. 计算持仓盈亏 — 已实现（计算逻辑）
+
+`calcHolding` 语义未变（v2 测试 4 组仍通过）；新增持仓编辑（改数量/成本）不改
+qty/cost 字段名。真实 Space 备份持仓迁移验证通过（见第 4 条）。
+保留说明：持仓估值依赖实时价；价格取不到或数据过期时，持仓显示“价格不可用”或
+“数据过期，请刷新”，不按过期价估值；指数/股票类持仓无直连价，估值见详情页图表。
+
+## 6. 设置和触发预警 — 部分实现
+
+- 预警判定逻辑已实现：`FinanceCore.checkAlert`（v2 测试 5 组通过）；状态统一
+  `active/paused/triggered`，`alertStatusFromLegacy` 5 组通过。
+- 新增预警编辑（改目标价/方向）与暂停/重新启用；页面内触发已实现（每 60 秒刷新时检查）。
+- 未实测：浏览器通知的真实弹出、详情页预警操作的真实点击（需真实浏览器确认）。
+- **关闭页面后无法触发 — 无法实现（纯静态站点限制）**：没有后端、没有定时任务、
+  没有服务器，关闭页面/浏览器后无人监控价格。如需后台监控，需另加后端、
+  定时任务或第三方监控服务（会产生费用，需 Tom 另行确认，本次不做）。
+
+## 7. 独立部署和更新 — 部分实现
+
+已实现的部分：
+
+- 纯静态、无后端、无付费 Key、无 Muse 依赖：不依赖 Muse 登录、数据库或内部 API；
+  数据只存在浏览器 localStorage 与用户导出的 JSON/CSV 文件中。
+- 打包脚本验证通过：`bash personal-infrastructure-hq/scripts/package-deploy.sh
+  global-finance-terminal /tmp/gft-v3-deploy`（只读源目录），输出包 node --check 全过、
+  本地服务逐文件 200、无 `../shared/` 残留；随后按 `.github/workflows/pages.yml`
+  约定把自包含包内容同步到 `deploy/`（未手工改 deploy/ 文件）。
+  目录加载回退链已在打包产物中考虑：包内 `assets/data/symbols.json` 随包走，
+  首页加载先试 `../shared/data/symbols.json`，失败回退包内副本。
+- 完整源码在本地 Git 仓库：`~/workspace/projects`，分支 main，本次提交
+  `GFT v3: portable 7-category + detail page + search`（见 `git log`）。
+- 部署步骤已书面化：README.md（GitHub Pages / Vercel / Netlify / Cloudflare Pages，
+  均免费，构建命令留空），更新只需重新推送静态文件，无数据库迁移。
+
+未实现的部分：**线上部署未实测**——尚未在 GitHub Pages / Vercel / Netlify /
+Cloudflare Pages 任一平台真实部署过（本机未登录 GitHub，无远程仓库），
+本地 http.server 与打包验证只是模拟。推送步骤见 `projects/README.md`，
+按步骤推上去后需在浏览器打开线上地址再确认一次。
+
+## v3 仍未实现 / 无法实现的部分（汇总）
+
+1. Binance 备用行情：本机网络下 HTTP 451 地域限制拒绝，未实测通过；用户浏览器里是否可用待确认。
+2. 关闭页面后的后台预警监控：纯静态站点无法实现，需后端/定时任务（另行确认，不在本期做）。
+3. 线上部署实测：尚未推 GitHub / 部署到任一平台，需 Tom 或后续步骤执行并验证。
+4. 浏览器端实测：7 分类交互、详情页图表与时间范围切换、持仓/预警编辑、搜索框、
+   TradingView widget 渲染、localStorage 持久化、文件导入导出点击操作、浏览器通知弹出，
+   均未在真实浏览器中验证，需 Tom 打开页面确认。
+5. 便携版股票/指数直连数字行情：无免费免 Key 接口，列表行显示“图表查看”，排行榜只排
+   加密货币；市场时钟为粗算（未计午休/节假日/夏令时）。
+6. 产品目录只含主流标的 146 条，不含全市场 A股（5000+ 只）。

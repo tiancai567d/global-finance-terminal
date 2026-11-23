@@ -104,3 +104,83 @@ shared/specs/finance-terminal-v1.md、README.md、CHECK.md。
 - 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过。
 - Binance 备用在用户浏览器所在地是否可用，待确认。
 - 详见 DETACHMENT-TEST.md（逐项分级：已实现 / 部分实现 / 无法实现）。
+
+---
+
+# v3 检查（2026-11-24 03:22 CST，2026-11-23T19:22:16Z）
+
+设计依据：`docs/DESIGN-v3.md`（Tom 已确认）；规范：`shared/specs/finance-terminal-v2.md`。
+只改便携版与共享文件，未碰 Muse Space，未碰 `personal-infrastructure-hq/`。
+
+## 11. 规范 v2 与产品目录
+
+- `shared/specs/finance-terminal-v2.md`：7 分类枚举、自选对象格式、settings 新增字段、
+  预警状态统一（active/paused/triggered）、备份 version 2（导入同时接受 v1 与 v2）、
+  符号命名空间映射表（便携版 ↔ Space 版，未在表里原样保留并标注“未映射”）。
+- `shared/data/symbols.json` 与 `global-finance-terminal/assets/data/symbols.json`
+  两份内容完全一致（`diff` 无差异）：共 146 条——指数 15 + 原油 2（指数分类下“商品”
+  小节）、外汇 11、美股 30、中国股票 50、香港股票 30、加密货币 6、贵金属 2；
+  symbol 唯一；无价格字段（目录只做搜索与展示）。
+- 便携版加载目录先试 `../shared/data/symbols.json`，失败回退包内
+  `assets/data/symbols.json`；两者都失败时用内置最小目录（8 条），页面不白屏。
+
+## 12. Node 单元测试（全部通过）
+
+- `node tests/finance-core.test.js`：**36 组，通过 36，失败 0**（已升级到 v2 预期）。
+- `node tests/finance-core-v3.test.js`：**75 组，通过 75，失败 0**。
+  覆盖：目录规模与唯一性 9 组；搜索中国股票 7 组（代码/中文名/拼音全拼/首字母/
+  交易所/宁德时代/比亚迪）、港股 5 组（0700.HK/0700/中文名/英文名）、美股 4 组、
+  其余分类 4 组、边界 2 组；排序 4 组；v1→v2 迁移 10 组；符号映射 10 组；
+  预警状态统一 5 组；合并去重导入 10 组（含重复导入同一份备份 imported=0 回归项）。
+- 测试中发现并修复 3 个真问题：加密 code 改为 Ticker（BTC 才能搜到）、中文名排序
+  改拼音序（localeCompare zh-CN）、USDCNY 反向映射优先 v2 形式（原返回旧 id fx-usd-cny）。
+
+## 13. 真实 Space 备份迁移验证
+
+- 用 `docs/backup-space-v1-20261124.json`（Space v1 导出，持仓 BTC-USD qty 1 cost 65000，
+  自选 5 条）实测：`FC.parseBackup` ok；迁移后自选
+  USD/CNY(fx)、ethereum/solana/ripple/bitcoin(crypto)，持仓 bitcoin qty 1 cost 65000；
+  `mergeBackup` 首次导入 5 自选 + 1 持仓，**重复导入 imported 0 / skipped 全部**（去重回归通过）。
+- 存储键名未变（gft.watchlist.v1 / holdings.v1 / alerts.v1），新增 gft.settings.v1；
+  旧字符串自选、done 布尔预警、Space 式符号在读取时归一化，不删除不重置。
+
+## 14. 本地 HTTP 检查（v3，全部通过）
+
+`python3 -m http.server 8125` + curl，20 个文件全部 HTTP 200：
+`global-finance-terminal/`、index.html、assets/css/style.css、config.js、api.js、
+app.js、charts.js、assets/data/symbols.json、tests/finance-core.test.js、
+tests/finance-core-v3.test.js、shared/js/finance-core.js、shared/js/utils.js、
+shared/css/base.css、shared/data/symbols.json、shared/specs/finance-terminal-v1.md、
+shared/specs/finance-terminal-v2.md、README.md、CHECK.md、DETACHMENT-TEST.md、
+docs/DESIGN-v3.md。（测试服务器已停止，端口 8125 已释放。）
+
+## 15. 外部数据源实测（v3，2026-11-23T19:22Z）
+
+| 来源 | 结果 |
+|---|---|
+| Frankfurter | 通过，`date 2026-11-23`，USD/CNY 6.6647 |
+| CoinGecko BTC | 通过，HTTP 200 |
+| gold-api XAU | 通过，HTTP 200 |
+| er-api 备用 | 通过，HTTP 200 |
+| TradingView 图表脚本 | 通过，HTTP 200 |
+| Binance 备用 BTCUSDT | **失败：HTTP 451 地域限制（与 v2 结论一致），备用路径未实测通过** |
+
+以上价格仅为自查当时的实测快照，不作为页面默认值。
+
+## 16. v3 未在本地验证的项
+
+- 浏览器端：7 分类展开/收起/排序、详情页图表与时间范围切换、持仓/预警编辑、
+  搜索框操作、localStorage 持久化、文件导入/导出点击操作、浏览器通知弹出、
+  TradingView widget 渲染，均需真实浏览器确认（无浏览器实测环境）。
+- 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过；
+  deploy/ 由打包脚本生成并同步，见第 17 节。
+- Binance 备用在用户浏览器所在地是否可用，待确认。
+- 便携版股票/指数行无直连数字价（列表行显示“图表查看”，详情页看 TradingView 图表），
+  这是便携版本地限制，Space 版有报价服务；排行榜实际只排加密货币（其余分类无涨跌幅数据时明确说明）。
+- 详见 DETACHMENT-TEST.md v3 重测（逐项分级：已实现 / 部分实现 / 无法实现）。
+
+## 17. 打包验证（v3）
+
+`bash personal-infrastructure-hq/scripts/package-deploy.sh global-finance-terminal /tmp/gft-v3-deploy`
+验证通过后，按 `.github/workflows/pages.yml` 约定把自包含包内容同步到 `deploy/`（不手工改 deploy/ 文件）。
+（打包结果见提交说明与 DETACHMENT-TEST.md v3 第 7 项。）

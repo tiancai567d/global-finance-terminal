@@ -9,6 +9,9 @@
 - v1（2026-11-24）：便携版初版。
 - v2（2026-11-24）：共享核心逻辑、导出/恢复、来源与过期标注、Binance 备用、
   Git 版本、Muse 脱离测试。详见 CHECK.md 与 DETACHMENT-TEST.md。
+- v3（2026-11-24）：7 分类实时价格 + 详情页 + 股票搜索（代码/中文名/拼音/英文名）+
+  持仓与预警编辑 + 合并去重导入 + 备份 version 2。规范见
+  `../shared/specs/finance-terminal-v2.md`，设计见 `docs/DESIGN-v3.md`。
 
 ## 目录结构
 
@@ -17,11 +20,14 @@ global-finance-terminal/
   index.html                 结构（只含结构与挂载点，不含业务数据）
   assets/
     css/style.css            深色金融终端样式，手机优先
-    js/config.js             所有币种 / 标的 / API 端点 / 过期规则集中配置
+    js/config.js             所有币种 / 标的 / API 端点 / 过期规则 / 7 分类集中配置
     js/api.js                数据接口层：每个来源一个函数，带超时与失败处理
-    js/app.js                业务逻辑：行情 / 换算 / 自选 / 持仓 / 预警 / 排行 / 市场时钟 / 备份
-    js/charts.js             TradingView widget 封装
-  tests/finance-core.test.js Node 单元测试（node tests/finance-core.test.js，33 组）
+    js/app.js                业务逻辑：兑换 / 7 分类价格 / 详情页 / 持仓 / 预警 / 排行 / 备份
+    js/charts.js             TradingView widget 封装（默认无指标，MA/RSI/MACD 可选）
+    data/symbols.json        产品目录副本（与 ../shared/data/symbols.json 内容一致，部署打包用）
+  tests/finance-core.test.js Node 单元测试（36 组）
+  tests/finance-core-v3.test.js Node 单元测试 v3（75 组：搜索/排序/迁移/映射/去重）
+  docs/DESIGN-v3.md          v3 设计方案（已确认）
   README.md                  本文件
   CHECK.md                   本地自查记录
   DETACHMENT-TEST.md         Muse 脱离测试（假设永久停用 Muse 的逐项实测与分级）
@@ -29,8 +35,27 @@ global-finance-terminal/
   css/base.css
   js/utils.js
   js/finance-core.js         共享金融核心逻辑（纯函数，浏览器与 Node 共用）
-  specs/finance-terminal-v1.md  Space 版与独立网站版共用的数据结构 / API / 标注规范
+  data/symbols.json          产品目录（146 条，Space 与便携版共用；价格不写进目录）
+  specs/finance-terminal-v1.md  v1 规范（v1 备份仍可导入）
+  specs/finance-terminal-v2.md  v2 规范（7 分类 / 自选对象 / 预警状态 / 备份 v2 / 符号映射）
 ```
+
+## v3 用法（首页顺序）
+
+1. **① 金融产品兑换**（核心）：金额 + 货币对换算，来源 Frankfurter/ECB（日更）。
+2. **② 实时价格**（7 分类）：指数 / 外汇 / 美股 / 中国股票 / 香港股票 / 加密货币 /
+   贵金属。每分类独立展开/收起（↑ ↓ 调换分类顺序），产品按涨跌幅/名称/价格排序，
+   ★ 收藏置顶，“只看收藏”过滤。搜索框支持代码、中文名、拼音（A股，如 `gzmt`）、
+   英文名（港股/美股），搜到后点详情或“＋自选”添加；删除即移出自选。
+3. **③ 排行榜**：涨幅榜/跌幅榜，默认 Top 10，7 分类筛选，每行只显示名称、价格、
+   涨跌幅。只排有真实价格且未过期的标的（便携版实际为加密货币；其余分类无涨跌幅
+   数据时会明确说明）。
+4. **④ 预警概览**：已触发/启用中/已暂停汇总 + 最近 3 条，“管理全部预警”进完整列表
+   （启用/暂停/编辑/删除）。
+5. **我的持仓**：总现值与总盈亏汇总；添加/编辑（改数量/成本）/删除。点任意产品进
+   **详情页**：走势图（时间范围 1D/1W/1M/1Y/5Y/ALL，指标默认无，MA/RSI/MACD 可选）、
+   当前价与 24h 涨跌幅、该产品的持仓（有才显示）、设预警。
+6. 市场时钟降为页面底部小字条；数据备份区在持仓之后。
 
 前端 / 接口 / 业务逻辑已分离：改币种或 API 只改 `config.js`；
 换数据源只改 `api.js`；改界面只改 `index.html` / `style.css`；
@@ -97,11 +122,19 @@ python3 -m http.server 8000
 页面“数据备份”区：
 
 - 导出 JSON 备份：`gft-backup-YYYYMMDD.json`，含自选、持仓、预警和设置
-  （version 1，格式见 `../shared/specs/finance-terminal-v1.md`）。
+  （version 2，格式见 `../shared/specs/finance-terminal-v2.md`；v1 备份仍可导入，
+  导入时自动迁移到 v2）。
 - 导出持仓 CSV：表头 `symbol,qty,cost`；导出自选 CSV：表头 `symbol`。
 - 导入 JSON / 持仓 CSV / 自选 CSV：先校验，失败会明确报错且**不覆盖原数据**；
-  成功后立即重渲染自选、持仓、预警。
+  成功后立即重渲染。导入为**合并去重**：已存在的自选（同 symbol）、持仓
+  （同 symbol+qty+cost）、预警（同 symbol+target+direction）跳过并计数；
+  重复导入同一份备份时 imported 为 0。跨轨道导入时按符号映射表转换
+  （如 Space 的 `BTC-USD` → 便携版 `bitcoin`）；未在映射表里的符号原样保留，
+  并标注“未映射”。
 - 数据只存在本机浏览器 localStorage 与你导出的文件里，不依赖任何服务器或 Muse。
+  存储键名不变（`gft.watchlist.v1` / `gft.holdings.v1` / `gft.alerts.v1`），
+  新增 `gft.settings.v1`（分类折叠/顺序、排序、只看收藏）；旧数据在读取时归一化，
+  不删除不重置。
 
 ## 来源 / 状态 / 过期标注规则
 
@@ -134,27 +167,33 @@ python3 -m http.server 8000
 ## 已知限制（诚实说明）
 
 1. **未用 XE**：XE 没有免费公开 API，故汇率用 Frankfurter (ECB) + er-api 备用，未接入 XE。
-2. **美股实时行情无免费免 Key 直连 API**：标普 500、纳斯达克、美元指数、原油的价格与 K 线
-   由 TradingView 免费 widget 展示；本页不伪造这些标的的数字价格，持仓估值也只对
-   CoinGecko / gold-api 能取到价的标的生效。
-3. **金价接口可能限流**：gold-api 失败时黄金/白银显示“不可用”+原因，不用模拟价代替。
-4. **CoinGecko 免费版有频率限制**：频繁手动刷新可能触发限流，页面会显示不可用，请等 1 分钟再试。
-5. **Binance 备用未实测通过**：2026-11-24 在本机网络下被地域限制拒绝
-   （`Service unavailable from a restricted location`）；用户浏览器所在地未必受同一限制，
+2. **美股/指数/中国股票/香港股票无免费免 Key 直连数字行情接口**：标普 500、纳斯达克、
+   美元指数、原油及全部股票的价格与 K 线由 TradingView 免费 widget 展示；便携版列表行
+   不显示这些标的的数字价格与涨跌幅（显示“图表查看”，点进详情页看图表），排行榜也只排
+   有涨跌幅数据的标的（实际为加密货币）。本页不伪造这些标的的数字价格，持仓估值也只对
+   CoinGecko / gold-api 能取到价的标的生效。Space 版有“金融报价服务”直连报价源，不受此限制。
+3. **产品目录只含主流标的**：共 146 条（指数 15 + 原油 2、外汇 11、美股 30、中国股票 50、
+   香港股票 30、加密货币 6、贵金属 2），不含全市场 A股（5000+ 只）；搜索不到的词明确
+   显示“目录中无此产品”。
+4. **金价接口可能限流**：gold-api 失败时黄金/白银显示“不可用”+原因，不用模拟价代替。
+5. **CoinGecko 免费版有频率限制**：频繁手动刷新可能触发限流，页面会显示不可用，请等 1 分钟再试。
+6. **Binance 备用未实测通过**：2026-11-24 在本机网络下被地域限制拒绝
+   （HTTP 451 `Service unavailable from a restricted location`）；用户浏览器所在地未必受同一限制，
    但本次测试无法证明备用可用，见 DETACHMENT-TEST.md。
-6. **预警只在页面打开时生效**：关闭页面/浏览器后不监控；纯静态站点无法后台监控，
+7. **预警只在页面打开时生效**：关闭页面/浏览器后不监控；纯静态站点无法后台监控，
    如需后台监控需另加后端、定时任务或第三方监控服务。
-7. **市场时钟为粗算**：按常规交易时段与周一至周五判断，未计入午休、节假日与夏令时调整。
-8. **TradingView 依赖外网**：如无法访问 TradingView，图表与行情条会显示加载失败，汇率/加密货币功能不受影响。
-9. **线上部署未实测**：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages
-   任一平台真实部署过，推送与验证步骤见 `projects/README.md`。
+8. **市场时钟为粗算**：按常规交易时段与周一至周五判断，未计入午休、节假日与夏令时调整。
+9. **TradingView 依赖外网**：如无法访问 TradingView，图表会显示加载失败，汇率/加密货币功能不受影响。
+10. **线上部署未实测**：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages
+    任一平台真实部署过，推送与验证步骤见 `projects/README.md`。
 
 ## Git 版本
 
-本地仓库 `~/workspace/projects`（分支 main），提交：
+本地仓库 `~/workspace/projects`（分支 main），提交见 `git log`，含：
 
 - `v1: finance terminal portable`
 - `v2: shared finance-core, export/import, freshness, fallback`
+- `GFT v3: portable 7-category + detail page + search`（本版）
 
 尚未推 GitHub（本机未登录 GitHub，无远程仓库），推送步骤见 `projects/README.md`。
 不增加付费 API，不产生服务器费用。

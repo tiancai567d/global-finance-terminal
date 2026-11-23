@@ -49,18 +49,22 @@ eq('isStale crypto 6分钟前', FC.isStale(new Date(now - 6 * 60 * 1000), 5 * 60
 eq('isStale crypto 现在', FC.isStale(now, 5 * 60 * 1000), false);
 
 // 5. 备份 JSON 往返
+// v2（2026-11-24）：备份默认 version 2，自选为对象数组，预警带 status。
+// v1 备份仍可导入（见 finance-core-v3.test.js 的迁移测试）。
 const backup = FC.buildBackup({
   watchlist: ['bitcoin', 'gold'],
   holdings: [{ id: 1, symbol: 'bitcoin', qty: 0.5, cost: 60000 }],
   alerts: [{ id: 2, symbol: 'bitcoin', target: 100000, direction: 'above', done: false }],
   settings: { baseCurrency: 'USD', autoRefresh: true }
 });
+eq('buildBackup version 2', backup.version, 2);
 const parsed = FC.parseBackup(JSON.stringify(backup));
 eq('parseBackup 往返 ok', parsed.ok, true);
-eq('parseBackup 往返自选', parsed.data.watchlist, ['bitcoin', 'gold']);
+eq('parseBackup 往返自选', parsed.data.watchlist.map(function (w) { return w.symbol; }), ['bitcoin', 'gold']);
 eq('parseBackup 往返持仓', parsed.data.holdings, [{ id: 1, symbol: 'bitcoin', qty: 0.5, cost: 60000 }]);
+eq('parseBackup 往返预警状态', parsed.data.alerts[0].status, 'active');
 eq('parseBackup 坏 JSON 拒绝', FC.parseBackup('{不是json').ok, false);
-eq('parseBackup 错 version 拒绝', FC.parseBackup(JSON.stringify({ ...backup, version: 2 })).ok, false);
+eq('parseBackup 错 version 拒绝', FC.parseBackup(JSON.stringify({ ...backup, version: 3 })).ok, false);
 eq('parseBackup 错 app 拒绝', FC.parseBackup(JSON.stringify({ ...backup, app: 'other' })).ok, false);
 
 // 6. CSV 往返
@@ -70,7 +74,8 @@ eq('holdings CSV 往返 ok', backH.ok, true);
 eq('holdings CSV 往返数量', backH.holdings.map(h => [h.symbol, h.qty, h.cost]), [['bitcoin', 0.5, 60000], ['ethereum', 2, 3000]]);
 eq('holdings CSV 坏表头拒绝', FC.holdingsFromCSV('a,b,c\nbitcoin,1,2').ok, false);
 const csvW = FC.watchlistToCSV(['bitcoin', 'gold']);
-eq('watchlist CSV 往返', FC.watchlistFromCSV(csvW), { ok: true, watchlist: ['bitcoin', 'gold'], errors: [] });
+eq('watchlist CSV 往返 symbols', FC.watchlistFromCSV(csvW).watchlist.map(function (w) { return w.symbol; }), ['bitcoin', 'gold']);
+eq('watchlist CSV 往返 ok', FC.watchlistFromCSV(csvW).ok, true);
 eq('watchlist CSV 坏表头拒绝', FC.watchlistFromCSV('x\nbitcoin').ok, false);
 
 console.log('\n共 ' + (pass + fail) + ' 组，通过 ' + pass + '，失败 ' + fail);

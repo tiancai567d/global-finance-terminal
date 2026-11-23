@@ -93,5 +93,50 @@ window.GFT_CONFIG = {
     { name:'新加坡 SGX', tz:'Asia/Singapore', open:'09:00', close:'17:00', days:[1,2,3,4,5] }
   ],
 
-  storageKeys: { watchlist:'gft.watchlist.v1', holdings:'gft.holdings.v1', alerts:'gft.alerts.v1' }
+  // v3 默认自选（仅当浏览器里从未存过自选时使用；已有自选一律保留不覆盖）
+  defaultWatchlist: [
+    { symbol:'SPX', category:'index', favorite:false, order:0 },
+    { symbol:'NDX', category:'index', favorite:false, order:1 },
+    { symbol:'DXY', category:'index', favorite:false, order:2 },
+    { symbol:'USD/CNY', category:'fx', favorite:false, order:0 },
+    { symbol:'USD/THB', category:'fx', favorite:false, order:1 },
+    { symbol:'EUR/USD', category:'fx', favorite:false, order:2 },
+    { symbol:'AAPL', category:'us-stock', favorite:false, order:0 },
+    { symbol:'NVDA', category:'us-stock', favorite:false, order:1 },
+    { symbol:'600519.SS', category:'cn-stock', favorite:false, order:0 },
+    { symbol:'0700.HK', category:'hk-stock', favorite:false, order:0 },
+    { symbol:'bitcoin', category:'crypto', favorite:false, order:0 },
+    { symbol:'ethereum', category:'crypto', favorite:false, order:1 },
+    { symbol:'gold', category:'metal', favorite:false, order:0 }
+  ],
+
+  // v3：7 分类（规范 v2 §1）。原油在 index 分类下“商品”小节，不新增第 8 分类。
+  categories: [
+    { id:'index', label:'指数', defaultCollapsed:false, kind:'tv', source:'TradingView' },
+    { id:'fx', label:'外汇', defaultCollapsed:false, kind:'fx', source:'Frankfurter / ECB' },
+    { id:'us-stock', label:'美股', defaultCollapsed:true, kind:'tv', source:'TradingView' },
+    { id:'cn-stock', label:'中国股票', defaultCollapsed:true, kind:'tv', source:'TradingView' },
+    { id:'hk-stock', label:'香港股票', defaultCollapsed:true, kind:'tv', source:'TradingView' },
+    { id:'crypto', label:'加密货币', defaultCollapsed:false, kind:'crypto', source:'CoinGecko' },
+    { id:'metal', label:'贵金属', defaultCollapsed:false, kind:'metal', source:'gold-api.com' }
+  ],
+  categoryOrderDefault: ['index','fx','us-stock','cn-stock','hk-stock','crypto','metal'],
+  collapsedDefault: ['us-stock','cn-stock','hk-stock'],
+  productSortDefault: 'change',
+  // 产品目录：共享文件（Space 与便携版共用）；加载失败时回退到包内副本
+  catalog: {
+    primary: 'assets/shared/data/symbols.json',
+    fallback: 'assets/data/symbols.json'
+  },
+  // 详情页图表时间范围 → TradingView interval 映射
+  chartRanges: [
+    { id:'1D', label:'1D', interval:'15' },
+    { id:'1W', label:'1W', interval:'60' },
+    { id:'1M', label:'1M', interval:'D' },
+    { id:'1Y', label:'1Y', interval:'W' },
+    { id:'5Y', label:'5Y', interval:'M' },
+    { id:'ALL', label:'ALL', interval:'M' }
+  ],
+
+  storageKeys: { watchlist:'gft.watchlist.v1', holdings:'gft.holdings.v1', alerts:'gft.alerts.v1', settings:'gft.settings.v1' }
 };

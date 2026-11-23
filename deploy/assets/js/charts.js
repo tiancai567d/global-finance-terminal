@@ -23,13 +23,18 @@
     }catch(e){ el.innerHTML='<p class="muted small">TradingView 行情条加载失败：'+e.message+'。请检查网络后刷新。</p>'; }
   }
 
-  // 高级 K 线图：周期/成交量/MA/RSI/MACD 均由 TradingView 自带指标提供
-  async function renderChart(el, symbol){
+  // 高级 K 线图：默认只显示价格走势（成交量由 TradingView 图表自带），
+  // MA 默认关闭，RSI / MACD 藏在“指标”下拉里（v3 极简原则）。
+  // opts: { interval: '15'|'60'|'D'|'W'|'M', studies: [] }
+  async function renderChart(el, symbol, opts){
     if(!el) return;
     symbol = symbol || CFG.tradingView.chartDefault;
+    opts = opts || {};
+    var interval = opts.interval || 'D';
+    var studies = Array.isArray(opts.studies) ? opts.studies : [];
     try{
       await loadScriptOnce('https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js');
-      el.innerHTML='<div class="tradingview-widget-container" style="height:420px"><div class="tradingview-widget-container__widget" style="height:100%"></div><script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>{"symbol":"'+symbol+'","interval":"D","timezone":"Asia/Shanghai","theme":"dark","style":"1","locale":"zh_CN","allow_symbol_change":true,"support_host":"https://www.tradingview.com","studies":["STD;MA%1Cross","STD;RSI","STD;MACD"],"width":"100%","height":420}</'+'script></div>';
+      el.innerHTML='<div class="tradingview-widget-container" style="height:420px"><div class="tradingview-widget-container__widget" style="height:100%"></div><script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>{"symbol":"'+symbol+'","interval":"'+interval+'","timezone":"Asia/Shanghai","theme":"dark","style":"1","locale":"zh_CN","allow_symbol_change":true,"support_host":"https://www.tradingview.com","studies":'+JSON.stringify(studies)+',"width":"100%","height":420}</'+'script></div>';
     }catch(e){ el.innerHTML='<p class="muted small">TradingView 图表加载失败：'+e.message+'</p>'; }
   }
 

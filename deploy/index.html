@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Global Finance Terminal — 全球金融终端</title>
-<meta name="description" content="免费、免 Key 的全球金融终端：汇率换算、加密货币、黄金、TradingView 行情与图表、自选、持仓、预警、市场时钟。">
+<meta name="description" content="免费、免 Key 的全球金融终端：汇率换算、7 分类实时价格、持仓、排行、预警。真实数据，失败显示不可用，绝不编造。">
 <link rel="stylesheet" href="assets/shared/css/base.css">
 <link rel="stylesheet" href="assets/css/style.css">
 </head>
@@ -22,117 +22,168 @@
 <main>
   <div id="alert-banner" class="small" hidden></div>
 
-  <section id="tv-tape" aria-label="行情滚动条"></section>
+  <!-- 首页视图 -->
+  <div id="view-home">
+    <section>
+      <h2>① 金融产品兑换</h2>
+      <div class="form">
+        <input id="fx-amount" type="number" min="0" step="any" value="100" aria-label="金额">
+        <select id="fx-from" aria-label="从"></select>
+        <span>→</span>
+        <select id="fx-to" aria-label="到"></select>
+      </div>
+      <div id="fx-result">加载汇率中…</div>
+      <div class="form" style="margin-top:8px">
+        <span class="small muted">快捷：</span>
+        <button class="btn secondary quick-fx" data-to="CNY">CNY</button>
+        <button class="btn secondary quick-fx" data-to="THB">THB</button>
+        <button class="btn secondary quick-fx" data-to="HKD">HKD</button>
+        <button class="btn secondary quick-fx" data-to="USD">USD</button>
+      </div>
+      <p class="small muted">支持 USD / EUR / GBP / CNY / HKD / JPY / THB / AUD / CAD / SGD / KRW。汇率来自 Frankfurter (ECB)，备用 open.er-api.com。</p>
+    </section>
 
-  <section>
-    <h2>市场行情 · 首页优先</h2>
-    <div id="featured"><p class="muted">加载中…</p></div>
-    <p id="fx-source" class="small muted"></p>
-    <p id="crypto-source" class="small muted"></p>
-    <p id="metal-source" class="small muted"></p>
-  </section>
+    <section>
+      <h2>② 实时价格</h2>
+      <div class="form">
+        <input id="search-input" type="search" placeholder="搜索：代码 / 名称 / 拼音（A股）" aria-label="搜索产品">
+        <button id="fav-only-btn" class="btn secondary" aria-pressed="false">★ 只看收藏</button>
+        <button id="add-product-btn" class="btn">＋ 添加产品</button>
+      </div>
+      <div class="form" style="margin-top:8px">
+        <label class="small muted" for="sort-select">产品排序</label>
+        <select id="sort-select">
+          <option value="change">涨跌幅</option>
+          <option value="name">名称</option>
+          <option value="price">价格</option>
+        </select>
+        <span class="small muted">分类可用 ↑ ↓ 调换顺序，点分类名展开/收起。</span>
+      </div>
+      <div id="search-results" style="margin-top:6px"></div>
+      <div id="price-categories" style="margin-top:6px"><p class="muted">加载产品目录中…</p></div>
+      <p class="small muted">股票/指数行无直连数字价时显示“图表查看”，点进详情页看 TradingView 图表；取不到价显示“不可用”，过期显示“数据过期，请刷新”，不编造价格。来源与状态见各分类头与详情页。</p>
+    </section>
 
-  <section>
-    <h2>汇率换算</h2>
-    <div class="form">
-      <input id="fx-amount" type="number" min="0" step="any" value="100" aria-label="金额">
-      <select id="fx-from" aria-label="从"></select>
-      <span>→</span>
-      <select id="fx-to" aria-label="到"></select>
-    </div>
-    <div id="fx-result">加载汇率中…</div>
-    <p class="small muted">支持 USD / EUR / GBP / CNY / HKD / JPY / THB / AUD / CAD / SGD / KRW。汇率来自 Frankfurter (ECB)，备用 open.er-api.com。</p>
-  </section>
+    <section>
+      <h2>③ 排行榜</h2>
+      <div class="form">
+        <button id="rank-gainers" class="btn">涨幅榜</button>
+        <button id="rank-losers" class="btn secondary">跌幅榜</button>
+        <select id="rank-filter" aria-label="分类筛选">
+          <option value="all">全部分类</option>
+          <option value="index">指数</option>
+          <option value="fx">外汇</option>
+          <option value="us-stock">美股</option>
+          <option value="cn-stock">中国股票</option>
+          <option value="hk-stock">香港股票</option>
+          <option value="crypto">加密货币</option>
+          <option value="metal">贵金属</option>
+        </select>
+        <span class="small muted">默认 Top 10 · 只显示名称、价格、涨跌幅</span>
+      </div>
+      <div id="rankings" style="margin-top:6px"><p class="muted">加载中…</p></div>
+    </section>
 
-  <section>
-    <h2>图表分析</h2>
-    <div class="form"><label for="chart-symbol">标的</label><select id="chart-symbol"></select></div>
-    <div id="tv-chart" style="margin-top:10px"><p class="muted">TradingView 图表加载中…</p></div>
-    <p class="small muted">K 线、周期切换、成交量、MA、RSI、MACD 均由 TradingView 自带功能提供。图表数据来源：TradingView。</p>
-    <h3>标的概览（标普 500 / 纳斯达克 / 美元指数 / 黄金 / 原油）</h3>
-    <div id="tv-overview"><p class="muted">加载中…</p></div>
-  </section>
+    <section>
+      <h2>④ 预警概览</h2>
+      <div id="alert-summary"><p class="muted">暂无预警。</p></div>
+      <div id="alerts-overview" style="margin-top:6px"></div>
+      <button id="alerts-manage-btn" class="btn secondary" style="margin-top:8px">管理全部预警</button>
+      <div id="alerts-full" hidden style="margin-top:6px"></div>
+      <p class="small muted">仅在页面打开时检查（每 60 秒刷新时）。关闭页面/浏览器后不监控，这是纯静态站点的限制；如需后台监控，需另加后端或定时任务。</p>
+    </section>
 
-  <section>
-    <h2>自选列表</h2>
-    <div class="form">
-      <select id="watch-symbol">
-        <option value="bitcoin">BTC</option><option value="ethereum">ETH</option>
-        <option value="solana">SOL</option><option value="binancecoin">BNB</option>
-        <option value="ripple">XRP</option><option value="dogecoin">DOGE</option>
-        <option value="gold">黄金 XAU</option><option value="silver">白银 XAG</option>
-        <option value="fx-usd-cny">USD/CNY</option>
-      </select>
-      <button id="watch-add" class="btn">添加自选</button>
-    </div>
-    <div id="watchlist" style="margin-top:6px"></div>
-    <p class="small muted">自选保存在本机 localStorage。美股/指数类标的无免费直连价，自选价格以 TradingView widget 为准。</p>
-  </section>
+    <section>
+      <h2>我的持仓</h2>
+      <div id="holdings-summary" class="small muted"></div>
+      <div class="form">
+        <select id="holding-symbol" aria-label="持仓标的"></select>
+        <input id="holding-qty" type="number" min="0" step="any" placeholder="数量">
+        <input id="holding-cost" type="number" min="0" step="any" placeholder="成本价 (USD)">
+        <button id="holding-add" class="btn">添加持仓</button>
+      </div>
+      <div id="holdings" style="margin-top:6px"></div>
+      <p class="small muted">价格取自 CoinGecko / gold-api 真实接口；取不到时该持仓显示“价格不可用”，不估算。指数/股票类持仓暂无直连价，估值见详情页图表。</p>
+    </section>
 
-  <section>
-    <h2>资产换算 / 持仓</h2>
-    <div class="form">
-      <select id="holding-symbol">
-        <option value="bitcoin">BTC</option><option value="ethereum">ETH</option>
-        <option value="solana">SOL</option><option value="binancecoin">BNB</option>
-        <option value="ripple">XRP</option><option value="dogecoin">DOGE</option>
-        <option value="gold">黄金 XAU</option><option value="silver">白银 XAG</option>
-      </select>
-      <input id="holding-qty" type="number" min="0" step="any" placeholder="数量">
-      <input id="holding-cost" type="number" min="0" step="any" placeholder="成本价 (USD)">
-      <button id="holding-add" class="btn">添加持仓</button>
-    </div>
-    <div id="holdings" style="margin-top:6px"></div>
-    <p class="small muted">价格取自 CoinGecko / gold-api 真实接口；取不到时该持仓显示“价格不可用”，不估算。</p>
-  </section>
+    <section>
+      <h2>数据备份</h2>
+      <div class="form" style="flex-wrap:wrap">
+        <button id="export-json" class="btn">导出 JSON 备份</button>
+        <button id="export-holdings-csv" class="btn secondary">导出持仓 CSV</button>
+        <button id="export-watchlist-csv" class="btn secondary">导出自选 CSV</button>
+        <label class="btn secondary" for="import-json" style="cursor:pointer">导入 JSON 备份</label>
+        <input id="import-json" type="file" accept=".json,application/json" hidden>
+        <label class="btn secondary" for="import-holdings-csv" style="cursor:pointer">导入持仓 CSV</label>
+        <input id="import-holdings-csv" type="file" accept=".csv,text/csv" hidden>
+        <label class="btn secondary" for="import-watchlist-csv" style="cursor:pointer">导入自选 CSV</label>
+        <input id="import-watchlist-csv" type="file" accept=".csv,text/csv" hidden>
+      </div>
+      <p id="backup-status" class="small muted">备份包含自选、持仓、预警和设置（JSON，version 2）。导入为合并去重：重复导入同一份备份不会重复添加；失败会明确报错且不覆盖原数据。CSV 表头：持仓 symbol,qty,cost；自选 symbol。备份格式见 shared/specs/finance-terminal-v2.md。</p>
+    </section>
 
-  <section>
-    <h2>价格预警</h2>
-    <div class="form">
-      <select id="alert-symbol">
-        <option value="bitcoin">BTC</option><option value="ethereum">ETH</option>
-        <option value="solana">SOL</option><option value="binancecoin">BNB</option>
-        <option value="ripple">XRP</option><option value="dogecoin">DOGE</option>
-        <option value="gold">黄金 XAU</option><option value="silver">白银 XAG</option>
-      </select>
-      <select id="alert-dir"><option value="above">≥ 高于</option><option value="below">≤ 低于</option></select>
-      <input id="alert-target" type="number" min="0" step="any" placeholder="目标价 (USD)">
-      <button id="alert-add" class="btn">添加预警</button>
-    </div>
-    <div id="alerts" style="margin-top:6px"></div>
-    <p class="small muted">仅在页面打开时检查（每 60 秒刷新时）。关闭页面/浏览器后不监控，这是纯静态站点的限制；如需后台监控，需另加后端或定时任务。</p>
-  </section>
+    <p id="market-clock" class="small muted" style="padding:0 4px"></p>
+  </div>
 
-  <section>
-    <h2>数据备份</h2>
-    <div class="form" style="flex-wrap:wrap">
-      <button id="export-json" class="btn">导出 JSON 备份</button>
-      <button id="export-holdings-csv" class="btn secondary">导出持仓 CSV</button>
-      <button id="export-watchlist-csv" class="btn secondary">导出自选 CSV</button>
-      <label class="btn secondary" for="import-json" style="cursor:pointer">导入 JSON 备份</label>
-      <input id="import-json" type="file" accept=".json,application/json" hidden>
-      <label class="btn secondary" for="import-holdings-csv" style="cursor:pointer">导入持仓 CSV</label>
-      <input id="import-holdings-csv" type="file" accept=".csv,text/csv" hidden>
-      <label class="btn secondary" for="import-watchlist-csv" style="cursor:pointer">导入自选 CSV</label>
-      <input id="import-watchlist-csv" type="file" accept=".csv,text/csv" hidden>
-    </div>
-    <p id="backup-status" class="small muted">备份包含自选、持仓、预警和设置（JSON，version 1）。导入时先校验，失败会明确报错且不覆盖原数据。CSV 表头：持仓 symbol,qty,cost；自选 symbol。备份格式见 shared/specs/finance-terminal-v1.md。</p>
-  </section>
+  <!-- 详情页视图（同一页内切换） -->
+  <div id="view-detail" hidden>
+    <section>
+      <button id="detail-back" class="btn secondary">← 返回首页</button>
+      <div style="margin-top:10px">
+        <h2 id="detail-name" style="margin-bottom:2px">—</h2>
+        <div id="detail-sub" class="small muted"></div>
+        <div id="detail-price" style="font-size:24px;font-weight:700;margin-top:6px">—</div>
+        <div id="detail-change" class="small"></div>
+        <div id="detail-meta" class="small muted"></div>
+        <button id="detail-fav" class="btn secondary" style="margin-top:8px">☆ 收藏</button>
+        <button id="detail-watch" class="btn secondary" style="margin-top:8px">＋ 加入自选</button>
+      </div>
+    </section>
 
-  <section>
-    <h2>市场排行</h2>
-    <div id="rankings"><p class="muted">加载中…</p></div>
-  </section>
+    <section>
+      <h2>价格走势图</h2>
+      <div class="form" id="detail-ranges" style="flex-wrap:wrap"></div>
+      <div class="form" style="margin-top:8px">
+        <label class="small muted" for="detail-indicator">指标</label>
+        <select id="detail-indicator">
+          <option value="none">无（默认：价格+成交量）</option>
+          <option value="ma">MA 均线</option>
+          <option value="rsi">RSI</option>
+          <option value="macd">MACD</option>
+          <option value="all">MA + RSI + MACD</option>
+        </select>
+      </div>
+      <div id="detail-chart" style="margin-top:10px"><p class="muted">TradingView 图表加载中…</p></div>
+      <p class="small muted">图表数据来源：TradingView。区间涨跌幅：直连价标的显示 24h 涨跌幅，更长区间见图表；无直连价的标的区间涨跌幅显示“—”。</p>
+      <div id="detail-range-change" class="small"></div>
+    </section>
 
-  <section>
-    <h2>全球市场时钟</h2>
-    <div id="market-clock"></div>
-  </section>
+    <section id="detail-holding-section">
+      <h2>持仓</h2>
+      <div id="detail-holdings"></div>
+      <div class="form" id="detail-holding-add-form">
+        <input id="detail-holding-qty" type="number" min="0" step="any" placeholder="数量">
+        <input id="detail-holding-cost" type="number" min="0" step="any" placeholder="成本价 (USD)">
+        <button id="detail-holding-add" class="btn">添加持仓</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>设置价格预警</h2>
+      <div class="form">
+        <select id="detail-alert-dir"><option value="above">≥ 高于</option><option value="below">≤ 低于</option></select>
+        <input id="detail-alert-target" type="number" min="0" step="any" placeholder="目标价">
+        <button id="detail-alert-add" class="btn">添加预警</button>
+      </div>
+      <div id="detail-alerts" style="margin-top:6px"></div>
+      <p class="small muted">仅在页面打开时检查（每 60 秒刷新时）。关闭页面/浏览器后不监控。</p>
+    </section>
+  </div>
 </main>
 
 <footer>
   <p>数据来源：汇率 Frankfurter (ECB) / open.er-api.com；加密货币 CoinGecko；贵金属 gold-api.com；股票/指数/原油 TradingView 免费 embed widget。每个数据块均标注来源与更新时间；接口失败时显示“不可用”，不使用模拟数据。</p>
-  <p>已知限制见 README.md。源码与部署说明：见本项目 README.md。</p>
+  <p>已知限制见 README.md。源码与部署说明：见本项目 README.md。规范：shared/specs/finance-terminal-v2.md。</p>
 </footer>
 
 <script src="assets/shared/js/utils.js"></script>

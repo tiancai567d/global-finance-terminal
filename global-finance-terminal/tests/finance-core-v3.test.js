@@ -1,0 +1,149 @@
+/* finance-core-v3.test.js — v3 单元测试（无依赖，无网络）。
+ * 用法：node tests/finance-core-v3.test.js
+ * 覆盖：目录搜索（各市场 ≥2 组）、排序、v1→v2 迁移、符号映射、
+ * 预警状态统一、合并去重导入（含重复导入 imported=0 回归项）。
+ * 全部用 finance-core.js 的纯函数，不碰 DOM / fetch / localStorage。 */
+'use strict';
+const FC = require('../../shared/js/finance-core.js');
+const CATALOG = require('../../shared/data/symbols.json');
+
+let pass = 0, fail = 0;
+function eq(name, actual, expected) {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected);
+  console.log((ok ? 'PASS' : 'FAIL') + ' ' + name + ' => ' + JSON.stringify(actual) + (ok ? '' : ' (期望 ' + JSON.stringify(expected) + ')'));
+  ok ? pass++ : fail++;
+}
+function has(name, arr, sym) {
+  const ok = Array.isArray(arr) && arr.some(function (x) { return (x.symbol || x) === sym; });
+  console.log((ok ? 'PASS' : 'FAIL') + ' ' + name + ' => ' + (ok ? '含 ' + sym : '不含 ' + sym + '，实际 ' + JSON.stringify((arr || []).slice(0, 5).map(function (x) { return x.symbol || x; }))));
+  ok ? pass++ : fail++;
+}
+
+// 0. 目录规模
+eq('目录总数 146', CATALOG.length, 146);
+eq('目录指数 15+原油2=17', CATALOG.filter(function (x) { return x.assetClass === 'index'; }).length, 17);
+eq('目录外汇 11', CATALOG.filter(function (x) { return x.assetClass === 'fx'; }).length, 11);
+eq('目录美股 30', CATALOG.filter(function (x) { return x.assetClass === 'us-stock'; }).length, 30);
+eq('目录A股 50', CATALOG.filter(function (x) { return x.assetClass === 'cn-stock'; }).length, 50);
+eq('目录港股 30', CATALOG.filter(function (x) { return x.assetClass === 'hk-stock'; }).length, 30);
+eq('目录加密 6', CATALOG.filter(function (x) { return x.assetClass === 'crypto'; }).length, 6);
+eq('目录贵金属 2', CATALOG.filter(function (x) { return x.assetClass === 'metal'; }).length, 2);
+eq('目录无价格字段', CATALOG.some(function (x) { return 'price' in x; }), false);
+eq('目录 symbol 唯一', new Set(CATALOG.map(function (x) { return x.symbol; })).size, 146);
+
+// 1. 搜索：中国股票（代码 / 中文名 / 拼音全拼 / 拼音首字母 / 交易所）
+has('搜索CN 代码 600519', FC.searchCatalog(CATALOG, '600519'), '600519.SS');
+has('搜索CN 中文名 贵州茅台', FC.searchCatalog(CATALOG, '贵州茅台'), '600519.SS');
+has('搜索CN 拼音全拼 guizhoumaotai', FC.searchCatalog(CATALOG, 'guizhoumaotai'), '600519.SS');
+has('搜索CN 拼音首字母 gzmt', FC.searchCatalog(CATALOG, 'gzmt'), '600519.SS');
+has('搜索CN 交易所 上交所', FC.searchCatalog(CATALOG, '上交所'), '600519.SS');
+has('搜索CN 宁德时代 ningdeshidai', FC.searchCatalog(CATALOG, 'ningdeshidai'), '300750.SZ');
+has('搜索CN 比亚迪 byd', FC.searchCatalog(CATALOG, 'byd'), '002594.SZ');
+
+// 2. 搜索：香港股票（代码 0700.HK 或 0700 / 中文名 / 英文名）
+has('搜索HK 代码 0700.HK', FC.searchCatalog(CATALOG, '0700.HK'), '0700.HK');
+has('搜索HK 代码 0700', FC.searchCatalog(CATALOG, '0700'), '0700.HK');
+has('搜索HK 中文名 腾讯控股', FC.searchCatalog(CATALOG, '腾讯控股'), '0700.HK');
+has('搜索HK 英文名 Tencent', FC.searchCatalog(CATALOG, 'Tencent'), '0700.HK');
+has('搜索HK 英文名 Alibaba', FC.searchCatalog(CATALOG, 'Alibaba'), '9988.HK');
+
+// 3. 搜索：美股（代码 / 公司英文名 / 中文别名）
+has('搜索US 代码 AAPL', FC.searchCatalog(CATALOG, 'AAPL'), 'AAPL');
+has('搜索US 英文名 Apple', FC.searchCatalog(CATALOG, 'Apple'), 'AAPL');
+has('搜索US 中文别名 苹果', FC.searchCatalog(CATALOG, '苹果'), 'AAPL');
+has('搜索US 代码 NVDA', FC.searchCatalog(CATALOG, 'NVDA'), 'NVDA');
+
+// 4. 搜索：其余分类 + 边界
+has('搜索指数 标普500', FC.searchCatalog(CATALOG, '标普500'), 'SPX');
+has('搜索外汇 USD/CNY', FC.searchCatalog(CATALOG, 'USD/CNY'), 'USD/CNY');
+has('搜索加密 BTC', FC.searchCatalog(CATALOG, 'BTC'), 'bitcoin');
+has('搜索贵金属 黄金', FC.searchCatalog(CATALOG, '黄金'), 'gold');
+eq('搜索无结果为空数组', FC.searchCatalog(CATALOG, '不存在的股票xyz'), []);
+eq('搜索空 query 返回全部', FC.searchCatalog(CATALOG, '').length, 146);
+
+// 5. 排序
+const rows = [
+  { symbol: 'a', nameZh: '乙', price: 10, change: 1 },
+  { symbol: 'b', nameZh: '甲', price: 30, change: -2 },
+  { symbol: 'c', nameZh: '丙', price: null, change: null }
+];
+eq('排序 change 降序', FC.sortProducts(rows, 'change').map(function (r) { return r.symbol; }), ['a', 'b', 'c']);
+eq('排序 price 降序缺失最后', FC.sortProducts(rows, 'price').map(function (r) { return r.symbol; }), ['b', 'a', 'c']);
+// 中文名按拼音序：丙(bing) < 甲(jia) < 乙(yi)
+eq('排序 name 升序', FC.sortProducts(rows, 'name').map(function (r) { return r.symbol; }), ['c', 'b', 'a']);
+eq('排序不改原数组', rows[0].symbol, 'a');
+
+// 6. v1 → v2 迁移
+const v1 = {
+  version: 1, exportedAt: '2026-11-24T00:00:00.000Z', app: 'global-finance-terminal',
+  watchlist: ['bitcoin', 'gold', 'fx-usd-cny'],
+  holdings: [{ id: 1, symbol: 'BTC-USD', qty: 1, cost: 65000 }],
+  alerts: [
+    { id: 2, symbol: 'BTC-USD', target: 70000, direction: 'above', done: false },
+    { id: 3, symbol: 'BTC-USD', target: 50000, direction: 'below', done: true },
+    { id: 4, symbol: 'ETH-USD', target: 2000, direction: 'above', active: false }
+  ],
+  settings: { baseCurrency: 'USD', autoRefresh: true }
+};
+const mig = FC.migrateBackupV1toV2(v1);
+eq('迁移 v1 ok', mig.ok, true);
+eq('迁移 version 2', mig.data.version, 2);
+eq('迁移自选为对象', mig.data.watchlist.map(function (w) { return w.symbol; }), ['bitcoin', 'gold', 'USD/CNY']);
+eq('迁移自选分类', mig.data.watchlist.map(function (w) { return w.category; }), ['crypto', 'metal', 'fx']);
+eq('迁移持仓符号映射', mig.data.holdings[0].symbol, 'bitcoin');
+eq('迁移持仓数量成本不变', [mig.data.holdings[0].qty, mig.data.holdings[0].cost], [1, 65000]);
+eq('迁移预警 done=false→active', mig.data.alerts[0].status, 'active');
+eq('迁移预警 done=true→triggered', mig.data.alerts[1].status, 'triggered');
+eq('迁移预警 active=false→paused', mig.data.alerts[2].status, 'paused');
+eq('迁移设置补默认值', mig.data.settings.productSort, 'change');
+eq('迁移坏备份拒绝', FC.migrateBackupV1toV2({ version: 2 }).ok, false);
+eq('parseBackup 接受 v1', FC.parseBackup(JSON.stringify(v1)).ok, true);
+eq('parseBackup v1 自选对象化', FC.parseBackup(JSON.stringify(v1)).data.watchlist[0].symbol, 'bitcoin');
+
+// 7. 符号映射
+eq('映射 BTC-USD→bitcoin', FC.normalizeSymbol('BTC-USD'), 'bitcoin');
+eq('映射 ETH-USD→ethereum', FC.normalizeSymbol('ETH-USD'), 'ethereum');
+eq('映射 SOLUSD→solana', FC.normalizeSymbol('SOLUSD'), 'solana');
+eq('映射 XRP-USD→ripple', FC.normalizeSymbol('XRP-USD'), 'ripple');
+eq('映射 XAUUSD→gold', FC.normalizeSymbol('XAUUSD'), 'gold');
+eq('映射 USDCNY→USD/CNY', FC.normalizeSymbol('USDCNY'), 'USD/CNY');
+eq('映射 bitcoin→BTC-USD', FC.normalizeSymbol('bitcoin', 'space'), 'BTC-USD');
+eq('映射 gold→XAUUSD', FC.normalizeSymbol('gold', 'space'), 'XAUUSD');
+eq('映射未在表里原样保留', FC.normalizeSymbol('600519.SS'), '600519.SS');
+eq('映射未知原样保留', FC.normalizeSymbol('XYZ123'), 'XYZ123');
+
+// 8. 预警状态统一
+eq('状态 done=true→triggered', FC.alertStatusFromLegacy({ done: true }), 'triggered');
+eq('状态 active=false→paused', FC.alertStatusFromLegacy({ active: false }), 'paused');
+eq('状态 status=paused 保留', FC.alertStatusFromLegacy({ status: 'paused' }), 'paused');
+eq('状态 无字段→active', FC.alertStatusFromLegacy({}), 'active');
+eq('状态 done=false+active=true→active', FC.alertStatusFromLegacy({ done: false, active: true }), 'active');
+
+// 9. 合并去重导入（回归项：重复导入同一份备份 imported 应为 0）
+const empty = { watchlist: [], holdings: [], alerts: [] };
+const incoming = {
+  watchlist: [{ symbol: 'bitcoin', category: 'crypto', favorite: false, order: 0 }],
+  holdings: [{ id: 1, symbol: 'bitcoin', qty: 1, cost: 65000 }],
+  alerts: [{ id: 2, symbol: 'bitcoin', target: 70000, direction: 'above', status: 'active', done: false }]
+};
+const first = FC.mergeBackup(empty, incoming);
+eq('首次导入自选 1', first.imported.watchlist, 1);
+eq('首次导入持仓 1', first.imported.holdings, 1);
+eq('首次导入预警 1', first.imported.alerts, 1);
+const second = FC.mergeBackup(first.merged, incoming);
+eq('重复导入自选 0（回归）', second.imported.watchlist, 0);
+eq('重复导入持仓 0（回归）', second.imported.holdings, 0);
+eq('重复导入预警 0（回归）', second.imported.alerts, 0);
+eq('重复导入跳过自选 1', second.skipped.watchlist, 1);
+eq('重复导入后自选仍 1 条', second.merged.watchlist.length, 1);
+const third = FC.mergeBackup(first.merged, {
+  watchlist: [{ symbol: 'gold', category: 'metal', favorite: false, order: 1 }],
+  holdings: [{ id: 9, symbol: 'bitcoin', qty: 0.5, cost: 60000 }],
+  alerts: []
+});
+eq('新增不同持仓可导入', third.imported.holdings, 1);
+eq('新增自选可导入', third.imported.watchlist, 1);
+eq('合并后持仓 2 条', third.merged.holdings.length, 2);
+
+console.log('\n共 ' + (pass + fail) + ' 组，通过 ' + pass + '，失败 ' + fail);
+process.exit(fail ? 1 : 0);

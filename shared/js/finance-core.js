@@ -1,4 +1,6 @@
-/* finance-core.js — Global Finance Terminal 共享核心逻辑（v1 规范）
+/* finance-core.js — Global Finance Terminal 共享核心逻辑（v2 规范）
+ * v3 新增：目录搜索、排序、v1→v2 迁移、符号映射、预警状态统一、合并去重导入。
+ * 旧核心函数（convertCurrency / calcHolding / checkAlert / 新鲜度）语义不变。
  *
  * 定位：Space 版与独立网站版共用的唯一核心逻辑来源。
  * 纯函数，无 DOM、无 fetch、无 localStorage、无 Muse 依赖。
@@ -11,7 +13,47 @@
   'use strict';
 
   var APP_NAME = 'global-finance-terminal';
-  var BACKUP_VERSION = 1;
+  var BACKUP_VERSION = 2; // v2：自选为对象数组、预警带 status、设置含分类/排序字段
+
+  var CATEGORIES = ['index', 'fx', 'us-stock', 'cn-stock', 'hk-stock', 'crypto', 'metal'];
+
+  var DEFAULT_SETTINGS = {
+    baseCurrency: 'USD',
+    autoRefresh: true,
+    collapsedCategories: ['us-stock', 'cn-stock', 'hk-stock'],
+    categoryOrder: ['index', 'fx', 'us-stock', 'cn-stock', 'hk-stock', 'crypto', 'metal'],
+    productSort: 'change',
+    favoritesOnly: false
+  };
+
+  // 符号命名空间映射表（规范 v2 §6）：便携版 symbol ↔ Space 版 symbol。
+  // 未在表里的符号原样保留，调用方标注“未映射”。
+  var SYMBOL_MAP_PORTABLE_TO_SPACE = {
+    'bitcoin': 'BTC-USD', 'ethereum': 'ETH-USD', 'solana': 'SOLUSD',
+    'binancecoin': 'BNB-USD', 'ripple': 'XRP-USD', 'dogecoin': 'DOGE-USD',
+    'gold': 'XAUUSD', 'silver': 'XAGUSD',
+    'fx-usd-cny': 'USDCNY', 'USD/CNY': 'USDCNY', 'USD/THB': 'USDTHB', 'USD/HKD': 'USDHKD'
+  };
+  var SYMBOL_MAP_SPACE_TO_PORTABLE = {};
+  Object.keys(SYMBOL_MAP_PORTABLE_TO_SPACE).forEach(function (k) {
+    var v = SYMBOL_MAP_PORTABLE_TO_SPACE[k];
+    if (!SYMBOL_MAP_SPACE_TO_PORTABLE[v]) SYMBOL_MAP_SPACE_TO_PORTABLE[v] = k;
+  });
+  // v2 目录形式优先：'fx-usd-cny' 与 'USD/CNY' 都对应 Space 的 USDCNY，
+  // 反向转换必须得到 v2 形式 'USD/CNY'，而不是旧 id 'fx-usd-cny'。
+  SYMBOL_MAP_SPACE_TO_PORTABLE['USDCNY'] = 'USD/CNY';
+  SYMBOL_MAP_SPACE_TO_PORTABLE['USDTHB'] = 'USD/THB';
+  SYMBOL_MAP_SPACE_TO_PORTABLE['USDHKD'] = 'USD/HKD';
+  // 旧便携版外汇 id → v2 目录 symbol
+  var LEGACY_FX_IDS = { 'fx-usd-cny': 'USD/CNY' };
+
+  // v1 自选字符串 → 分类（迁移用；按归一化后的 symbol 查表，未知填 ''，渲染时从目录补）
+  var V1_WATCHLIST_CATEGORY = {
+    'bitcoin': 'crypto', 'ethereum': 'crypto', 'solana': 'crypto',
+    'binancecoin': 'crypto', 'ripple': 'crypto', 'dogecoin': 'crypto',
+    'gold': 'metal', 'silver': 'metal', 'fx-usd-cny': 'fx',
+    'USD/CNY': 'fx', 'USD/THB': 'fx', 'USD/HKD': 'fx'
+  };
 
   var STALE_THRESHOLDS_MS = {
     fx: 36 * 60 * 60 * 1000,      // Frankfurter / ECB：日更，36 小时过期
@@ -108,16 +150,61 @@
     return STALE_THRESHOLDS_MS[kind] === undefined ? null : STALE_THRESHOLDS_MS[kind];
   }
 
-  /* 5. 备份：JSON 结构校验与构造（规范见 shared/specs/finance-terminal-v1.md） */
+  /* 5. 备份：JSON 结构校验与构造（规范见 shared/specs/finance-terminal-v2.md）
+     v2：watchlist 为对象数组 [{symbol, category, favorite, order}]，
+     alerts 带 status（active/paused/triggered），settings 含分类/排序字段。
+     parseBackup 同时接受 v1 与 v2（v1 先经 migrateBackupV1toV2 迁移）。 */
+  function normalizeWatchlistEntry(entry, index) {
+    if (typeof entry === 'string') {
+      var sym = normalizeSymbol(entry, 'portable');
+      return { symbol: sym, category: V1_WATCHLIST_CATEGORY[sym] || V1_WATCHLIST_CATEGORY[entry] || '', favorite: false, order: index || 0 };
+    }
+    if (!entry || typeof entry !== 'object' || typeof entry.symbol !== 'string' || !entry.symbol) return null;
+    var sym2 = normalizeSymbol(entry.symbol, 'portable');
+    return {
+      symbol: sym2,
+      category: (typeof entry.category === 'string' && entry.category) ? entry.category : (V1_WATCHLIST_CATEGORY[sym2] || ''),
+      favorite: !!entry.favorite,
+      order: isFiniteNumber(entry.order) ? entry.order : (index || 0)
+    };
+  }
+
+  function normalizeAlertEntry(a) {
+    if (!a || typeof a !== 'object') return null;
+    var status = alertStatusFromLegacy(a);
+    return {
+      id: a.id, symbol: normalizeSymbol(a.symbol, 'portable'),
+      target: a.target, direction: a.direction,
+      status: status, done: status === 'triggered'
+    };
+  }
+
+  function normalizeSettings(s) {
+    var d = DEFAULT_SETTINGS;
+    var out = {
+      baseCurrency: (s && s.baseCurrency) || d.baseCurrency,
+      autoRefresh: s && typeof s.autoRefresh === 'boolean' ? s.autoRefresh : d.autoRefresh,
+      collapsedCategories: Array.isArray(s && s.collapsedCategories) ? s.collapsedCategories.slice() : d.collapsedCategories.slice(),
+      categoryOrder: Array.isArray(s && s.categoryOrder) ? s.categoryOrder.slice() : d.categoryOrder.slice(),
+      productSort: (s && (s.productSort === 'name' || s.productSort === 'price' || s.productSort === 'change')) ? s.productSort : d.productSort,
+      favoritesOnly: !!(s && s.favoritesOnly)
+    };
+    return out;
+  }
+
   function validateBackup(json) {
     var errors = [];
     if (!json || typeof json !== 'object' || Array.isArray(json)) {
       return { ok: false, errors: ['备份不是一个 JSON 对象'] };
     }
-    if (json.version !== BACKUP_VERSION) errors.push('version 必须为 1，实际为 ' + String(json.version));
+    if (json.version !== BACKUP_VERSION) errors.push('version 必须为 2，实际为 ' + String(json.version));
     if (json.app !== APP_NAME) errors.push("app 必须为 '" + APP_NAME + "'，实际为 " + String(json.app));
     if (!Array.isArray(json.watchlist)) errors.push('watchlist 必须为数组');
-    else if (json.watchlist.some(function (s) { return typeof s !== 'string'; })) errors.push('watchlist 元素必须为字符串');
+    else json.watchlist.forEach(function (w, i) {
+      if (typeof w !== 'string' && (!w || typeof w !== 'object' || typeof w.symbol !== 'string' || !w.symbol)) {
+        errors.push('watchlist[' + i + '] 必须为字符串或含 symbol 的对象');
+      }
+    });
     if (!Array.isArray(json.holdings)) errors.push('holdings 必须为数组');
     else json.holdings.forEach(function (h, i) {
       if (!h || typeof h !== 'object') { errors.push('holdings[' + i + '] 不是对象'); return; }
@@ -140,25 +227,22 @@
 
   function buildBackup(input) {
     var d = input || {};
+    var watchlist = (Array.isArray(d.watchlist) ? d.watchlist : []).map(function (w, i) { return normalizeWatchlistEntry(w, i); }).filter(function (w) { return !!w; });
     return {
       version: BACKUP_VERSION,
       exportedAt: new Date().toISOString(),
       app: APP_NAME,
-      watchlist: Array.isArray(d.watchlist) ? d.watchlist.slice() : [],
+      watchlist: watchlist,
       holdings: Array.isArray(d.holdings) ? d.holdings.map(function (h) {
-        return { id: h.id, symbol: h.symbol, qty: h.qty, cost: h.cost };
+        return { id: h.id, symbol: normalizeSymbol(h.symbol, 'portable'), qty: h.qty, cost: h.cost };
       }) : [],
-      alerts: Array.isArray(d.alerts) ? d.alerts.map(function (a) {
-        return { id: a.id, symbol: a.symbol, target: a.target, direction: a.direction, done: !!a.done };
-      }) : [],
-      settings: {
-        baseCurrency: (d.settings && d.settings.baseCurrency) || 'USD',
-        autoRefresh: !!(d.settings && d.settings.autoRefresh)
-      }
+      alerts: Array.isArray(d.alerts) ? d.alerts.map(function (a) { return normalizeAlertEntry(a); }).filter(function (a) { return !!a; }) : [],
+      settings: normalizeSettings(d.settings)
     };
   }
 
-  /* 解析备份文本/对象。失败返回 {ok:false, errors}，不抛错、不覆盖原数据。 */
+  /* 解析备份文本/对象。v1 先迁移到 v2 再校验；v2 直接校验。
+     失败返回 {ok:false, errors}，不抛错、不覆盖原数据。 */
   function parseBackup(text) {
     var json = null;
     try {
@@ -166,17 +250,118 @@
     } catch (e) {
       return { ok: false, errors: ['JSON 解析失败：' + e.message] };
     }
+    if (json && typeof json === 'object' && json.version === 1) {
+      var m = migrateBackupV1toV2(json);
+      if (!m.ok) return { ok: false, errors: m.errors };
+      json = m.data;
+    }
     var v = validateBackup(json);
     if (!v.ok) return { ok: false, errors: v.errors };
     return {
       ok: true,
       data: {
-        watchlist: json.watchlist.slice(),
-        holdings: json.holdings.map(function (h) { return { id: h.id, symbol: h.symbol, qty: h.qty, cost: h.cost }; }),
-        alerts: json.alerts.map(function (a) { return { id: a.id, symbol: a.symbol, target: a.target, direction: a.direction, done: !!a.done }; }),
-        settings: json.settings || { baseCurrency: 'USD', autoRefresh: true }
+        watchlist: json.watchlist.map(function (w, i) { return normalizeWatchlistEntry(w, i); }).filter(function (w) { return !!w; }),
+        holdings: json.holdings.map(function (h) { return { id: h.id, symbol: normalizeSymbol(h.symbol, 'portable'), qty: h.qty, cost: h.cost }; }),
+        alerts: json.alerts.map(function (a) { return normalizeAlertEntry(a); }).filter(function (a) { return !!a; }),
+        settings: normalizeSettings(json.settings)
       }
     };
+  }
+
+  /* v1 → v2 迁移（规范 v2 §5）。输入应为 version 1 的备份对象。 */
+  function migrateBackupV1toV2(json) {
+    if (!json || typeof json !== 'object' || Array.isArray(json) || json.version !== 1) {
+      return { ok: false, errors: ['不是 version 1 的备份，无法迁移'] };
+    }
+    if (json.app !== APP_NAME) return { ok: false, errors: ["app 必须为 '" + APP_NAME + "'"] };
+    if (!Array.isArray(json.watchlist) || !Array.isArray(json.holdings) || !Array.isArray(json.alerts)) {
+      return { ok: false, errors: ['v1 备份缺少 watchlist / holdings / alerts 数组'] };
+    }
+    var bad = [];
+    json.holdings.forEach(function (h, i) {
+      if (!h || typeof h.symbol !== 'string' || !isFiniteNumber(h.qty) || !isFiniteNumber(h.cost)) bad.push('holdings[' + i + '] 无效');
+    });
+    json.alerts.forEach(function (a, i) {
+      if (!a || typeof a.symbol !== 'string' || !isFiniteNumber(a.target) || (a.direction !== 'above' && a.direction !== 'below')) bad.push('alerts[' + i + '] 无效');
+    });
+    if (bad.length) return { ok: false, errors: bad };
+    return {
+      ok: true,
+      data: {
+        version: 2,
+        exportedAt: json.exportedAt || new Date().toISOString(),
+        app: APP_NAME,
+        watchlist: json.watchlist.map(function (w, i) { return normalizeWatchlistEntry(w, i); }).filter(function (w) { return !!w; }),
+        holdings: json.holdings.map(function (h) { return { id: h.id, symbol: normalizeSymbol(h.symbol, 'portable'), qty: h.qty, cost: h.cost }; }),
+        alerts: json.alerts.map(function (a) { return normalizeAlertEntry(a); }).filter(function (a) { return !!a; }),
+        settings: normalizeSettings(json.settings)
+      }
+    };
+  }
+
+  /* 预警状态统一：旧 done / active 布尔 → active / paused / triggered（规范 v2 §4） */
+  function alertStatusFromLegacy(a) {
+    if (!a || typeof a !== 'object') return 'active';
+    if (a.done === true) return 'triggered';
+    if (typeof a.status === 'string' && (a.status === 'active' || a.status === 'paused' || a.status === 'triggered')) return a.status;
+    if (a.active === false) return 'paused';
+    return 'active';
+  }
+
+  /* 符号命名空间转换（规范 v2 §6）。表中没有的返回原值（调用方标注“未映射”）。 */
+  function normalizeSymbol(symbol, target) {
+    if (typeof symbol !== 'string' || !symbol) return symbol;
+    if (target === 'space') {
+      if (SYMBOL_MAP_PORTABLE_TO_SPACE[symbol]) return SYMBOL_MAP_PORTABLE_TO_SPACE[symbol];
+      return symbol;
+    }
+    // target 'portable'（默认）：Space 形式 → 便携版形式；旧外汇 id → v2 目录 symbol
+    if (SYMBOL_MAP_SPACE_TO_PORTABLE[symbol]) return SYMBOL_MAP_SPACE_TO_PORTABLE[symbol];
+    if (LEGACY_FX_IDS[symbol]) return LEGACY_FX_IDS[symbol];
+    return symbol;
+  }
+
+  /* 合并去重导入：current 为现有数据，incoming 为解析后的备份数据。
+     自选按 symbol、持仓按 symbol+qty+cost、预警按 symbol+target+direction 去重。 */
+  function mergeBackup(current, incoming) {
+    var cur = current || { watchlist: [], holdings: [], alerts: [] };
+    var inc = incoming || { watchlist: [], holdings: [], alerts: [] };
+    var merged = {
+      watchlist: (cur.watchlist || []).slice(),
+      holdings: (cur.holdings || []).slice(),
+      alerts: (cur.alerts || []).slice()
+    };
+    var imported = { watchlist: 0, holdings: 0, alerts: 0 };
+    var skipped = { watchlist: 0, holdings: 0, alerts: 0 };
+    (inc.watchlist || []).forEach(function (w) {
+      var e = normalizeWatchlistEntry(w, merged.watchlist.length);
+      if (!e) { skipped.watchlist++; return; }
+      var exists = merged.watchlist.some(function (x) {
+        var s = typeof x === 'string' ? x : x.symbol;
+        return s === e.symbol;
+      });
+      if (exists) { skipped.watchlist++; return; }
+      merged.watchlist.push(e); imported.watchlist++;
+    });
+    (inc.holdings || []).forEach(function (h) {
+      if (!h || typeof h.symbol !== 'string') { skipped.holdings++; return; }
+      var exists = merged.holdings.some(function (x) {
+        return x.symbol === normalizeSymbol(h.symbol, 'portable') && x.qty === h.qty && x.cost === h.cost;
+      });
+      if (exists) { skipped.holdings++; return; }
+      merged.holdings.push({ id: h.id !== undefined ? h.id : Date.now() + Math.floor(Math.random() * 1000), symbol: normalizeSymbol(h.symbol, 'portable'), qty: h.qty, cost: h.cost });
+      imported.holdings++;
+    });
+    (inc.alerts || []).forEach(function (a) {
+      var e = normalizeAlertEntry(a);
+      if (!e) { skipped.alerts++; return; }
+      var exists = merged.alerts.some(function (x) {
+        return x.symbol === e.symbol && x.target === e.target && x.direction === e.direction;
+      });
+      if (exists) { skipped.alerts++; return; }
+      merged.alerts.push(e); imported.alerts++;
+    });
+    return { merged: merged, imported: imported, skipped: skipped };
   }
 
   /* 6. CSV：持仓 / 自选。表头固定；解析失败返回 {ok:false, errors}。 */
@@ -235,7 +420,9 @@
 
   function watchlistToCSV(watchlist) {
     var rows = ['symbol'];
-    (watchlist || []).forEach(function (s) { rows.push(csvEscape(s)); });
+    (watchlist || []).forEach(function (s) {
+      rows.push(csvEscape(typeof s === 'string' ? s : s.symbol));
+    });
     return rows.join('\n') + '\n';
   }
 
@@ -251,16 +438,91 @@
     for (var i = 1; i < lines.length; i++) {
       var cols = csvSplitLine(lines[i]);
       if (cols.length !== 1 || !cols[0].trim()) { errors.push('第 ' + (i + 1) + ' 行 symbol 无效'); continue; }
-      list.push(cols[0].trim());
+      list.push(normalizeWatchlistEntry(cols[0].trim(), list.length));
     }
     if (errors.length) return { ok: false, watchlist: list, errors: errors };
     return { ok: true, watchlist: list, errors: [] };
+  }
+
+  /* 7. 目录搜索（规范 v2 §7.1）：本地匹配，不联网。
+     中国股票：代码/中文名/拼音全拼/拼音首字母/交易所；
+     港股：代码（0700.HK 或 0700）/中文名/英文名；
+     美股：代码/英文公司名/中文别名；其余：代码/名称。
+     返回按匹配质量排序的条目数组（最多 50 条）；空 query 返回全部目录。 */
+  function searchCatalog(catalog, query) {
+    var list = Array.isArray(catalog) ? catalog : [];
+    var q = String(query === null || query === undefined ? '' : query).trim().toLowerCase();
+    if (!q) return list.slice();
+    var qNoDot = q.replace(/\.hk$/i, '').replace(/\.ss$/i, '').replace(/\.sz$/i, '');
+    function initials(pinyin) {
+      if (!pinyin) return '';
+      return pinyin.split(/\s+/).map(function (s) { return s.charAt(0); }).join('');
+    }
+    function score(entry) {
+      var sym = String(entry.symbol || '').toLowerCase();
+      var code = String(entry.code || '').toLowerCase();
+      var zh = String(entry.nameZh || '').toLowerCase();
+      var en = String(entry.nameEn || '').toLowerCase();
+      var py = String(entry.pinyin || '').toLowerCase();
+      var pyFlat = py.replace(/\s+/g, '');
+      var init = initials(entry.pinyin);
+      var ex = String(entry.exchange || '').toLowerCase();
+      var exZh = String(entry.exchangeZh || '').toLowerCase();
+      var cls = entry.assetClass;
+      if (sym === q || code === q || code === qNoDot) return 100;
+      if (code.indexOf(q) === 0 || sym.indexOf(q) === 0) return 90;
+      if (zh && zh.indexOf(q) >= 0) return 80;
+      if (en && en.indexOf(q) >= 0) return 75;
+      if (cls === 'cn-stock') {
+        if (pyFlat && pyFlat.indexOf(q.replace(/\s+/g, '')) >= 0) return 70;
+        if (init && (init.indexOf(q) === 0 || init.indexOf(q) >= 0)) return 65;
+        if (exZh && exZh.indexOf(q) >= 0) return 60;
+        if (ex && ex === q) return 60;
+      }
+      if (cls === 'hk-stock' && code === qNoDot) return 100;
+      if (sym.indexOf(q) >= 0 || code.indexOf(q) >= 0) return 50;
+      if (pyFlat && pyFlat.indexOf(q) >= 0) return 40;
+      return -1;
+    }
+    var scored = [];
+    list.forEach(function (entry) {
+      var s = score(entry);
+      if (s >= 0) scored.push({ entry: entry, score: s });
+    });
+    scored.sort(function (a, b) { return b.score - a.score; });
+    return scored.slice(0, 50).map(function (x) { return x.entry; });
+  }
+
+  /* 产品排序：key 为 change（涨跌幅降序）/ name（名称升序）/ price（价格降序）。
+     不改原数组；缺失值（null）排在最后。 */
+  function sortProducts(list, key) {
+    var arr = (Array.isArray(list) ? list : []).slice();
+    function val(item, k) {
+      if (k === 'name') return String((item && (item.nameZh || item.name || item.symbol)) || '');
+      if (k === 'price') return (item && typeof item.price === 'number') ? item.price : null;
+      return (item && typeof item.change === 'number') ? item.change : null;
+    }
+    arr.sort(function (a, b) {
+      var va = val(a, key), vb = val(b, key);
+      if (key === 'name') {
+        try { return String(va).localeCompare(String(vb), 'zh-CN'); }
+        catch (e) { return va < vb ? -1 : (va > vb ? 1 : 0); }
+      }
+      if (va === null && vb === null) return 0;
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      return vb - va;
+    });
+    return arr;
   }
 
   var FinanceCore = {
     APP_NAME: APP_NAME,
     BACKUP_VERSION: BACKUP_VERSION,
     STALE_THRESHOLDS_MS: STALE_THRESHOLDS_MS,
+    CATEGORIES: CATEGORIES,
+    DEFAULT_SETTINGS: DEFAULT_SETTINGS,
+    SYMBOL_MAP_PORTABLE_TO_SPACE: SYMBOL_MAP_PORTABLE_TO_SPACE,
     convertCurrency: convertCurrency,
     calcHolding: calcHolding,
     checkAlert: checkAlert,
@@ -271,6 +533,15 @@
     validateBackup: validateBackup,
     buildBackup: buildBackup,
     parseBackup: parseBackup,
+    migrateBackupV1toV2: migrateBackupV1toV2,
+    normalizeSymbol: normalizeSymbol,
+    normalizeWatchlistEntry: normalizeWatchlistEntry,
+    normalizeAlertEntry: normalizeAlertEntry,
+    normalizeSettings: normalizeSettings,
+    alertStatusFromLegacy: alertStatusFromLegacy,
+    mergeBackup: mergeBackup,
+    searchCatalog: searchCatalog,
+    sortProducts: sortProducts,
     holdingsToCSV: holdingsToCSV,
     holdingsFromCSV: holdingsFromCSV,
     watchlistToCSV: watchlistToCSV,

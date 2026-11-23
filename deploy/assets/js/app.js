@@ -1,159 +1,675 @@
-/* app.js — 业务逻辑：行情 / 换算 / 自选 / 持仓 / 预警 / 排行 / 市场时钟 / 刷新 */
+/* app.js — v3 业务逻辑：兑换 / 7 分类实时价格 / 详情页 / 持仓 / 预警 / 排行 / 备份
+ * 规范见 shared/specs/finance-terminal-v2.md。核心计算一律走 FinanceCore。
+ * 存储键名不变（gft.watchlist.v1 / holdings.v1 / alerts.v1），新增 gft.settings.v1；
+ * 旧数据（v1 字符串自选、done 布尔预警、Space 式符号）在读取时归一化，不删除不重置。 */
 (function(){
   'use strict';
   var CFG = window.GFT_CONFIG, U = window.SharedUtils, API = window.GFT_API, CH = window.GFT_CHARTS, FC = window.FinanceCore;
-  var state = { fx:null, crypto:null, gold:null, silver:null, markets:null, auto:true, timer:null, lastRefresh:null };
+  var state = { fx:null, crypto:null, gold:null, silver:null, markets:null, auto:true, timer:null, lastRefresh:null,
+    catalog:[], catalogBySymbol:{}, catalogLoaded:false,
+    view:'home', detailSymbol:null, detailRange:'1D', detailIndicator:'none',
+    rankTab:'gainers', rankFilter:'all', editingHoldingId:null, editingAlertId:null };
   var $ = function(id){ return document.getElementById(id); };
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
-  // 来源 + 更新时间 + 状态（实时/近实时/日更/过期）三项齐全；过期不把旧价当现价
-  function setSource(id, source, updatedAt, ok, err, kind, fetchedAt){
-    var el=$(id); if(!el) return;
-    if(!ok){ el.textContent='来源：'+source+' · 不可用 — '+err; return; }
-    var label = kind ? FC.freshnessLabel(kind, fetchedAt) : '';
-    el.textContent = '来源：'+source+' · 更新：'+U.formatLocalTime(updatedAt)+(label?' · 状态：'+label:'')+(label==='过期'?' · 数据过期，请刷新':'');
+
+  // 目录加载失败时的最小内置目录（仅保证页面可用；正常情况用 shared/data/symbols.json）
+  var EMBEDDED_CATALOG = [
+    { symbol:'bitcoin', assetClass:'crypto', code:'BTC', nameZh:'比特币', nameEn:'Bitcoin', pinyin:'', exchange:'CRYPTO', exchangeZh:'加密货币', tradingViewSymbol:'BITSTAMP:BTCUSD', currency:'USD', group:'' },
+    { symbol:'ethereum', assetClass:'crypto', code:'ETH', nameZh:'以太坊', nameEn:'Ethereum', pinyin:'', exchange:'CRYPTO', exchangeZh:'加密货币', tradingViewSymbol:'BITSTAMP:ETHUSD', currency:'USD', group:'' },
+    { symbol:'gold', assetClass:'metal', code:'XAU', nameZh:'黄金', nameEn:'Gold', pinyin:'', exchange:'METAL', exchangeZh:'贵金属', tradingViewSymbol:'OANDA:XAUUSD', currency:'USD', group:'' },
+    { symbol:'silver', assetClass:'metal', code:'XAG', nameZh:'白银', nameEn:'Silver', pinyin:'', exchange:'METAL', exchangeZh:'贵金属', tradingViewSymbol:'OANDA:XAGUSD', currency:'USD', group:'' },
+    { symbol:'USD/CNY', assetClass:'fx', code:'USD/CNY', nameZh:'美元/人民币', nameEn:'US Dollar / Chinese Yuan', pinyin:'', exchange:'FX', exchangeZh:'外汇', tradingViewSymbol:'FX:USDCNY', currency:'CNY', group:'' },
+    { symbol:'USD/THB', assetClass:'fx', code:'USD/THB', nameZh:'美元/泰铢', nameEn:'US Dollar / Thai Baht', pinyin:'', exchange:'FX', exchangeZh:'外汇', tradingViewSymbol:'FX:USDTHB', currency:'THB', group:'' },
+    { symbol:'SPX', assetClass:'index', code:'SPX', nameZh:'标普500', nameEn:'S&P 500', pinyin:'', exchange:'INDEX', exchangeZh:'指数', tradingViewSymbol:'SP:SPX', currency:'USD', group:'' },
+    { symbol:'NDX', assetClass:'index', code:'NDX', nameZh:'纳斯达克100', nameEn:'Nasdaq 100', pinyin:'', exchange:'INDEX', exchangeZh:'指数', tradingViewSymbol:'NASDAQ:NDX', currency:'USD', group:'' }
+  ];
+
+  /* ---------- 设置 ---------- */
+  function loadSettings(){
+    var stored = U.store.get(CFG.storageKeys.settings, null);
+    return FC.normalizeSettings(stored || {});
   }
+  function getSettings(){ if(!state.settings) state.settings = loadSettings(); return state.settings; }
+  function saveSettings(){ U.store.set(CFG.storageKeys.settings, getSettings()); }
+
+  /* ---------- 数据读取（归一化，不删除旧数据） ---------- */
+  function getWatchlist(){
+    var raw = U.store.get(CFG.storageKeys.watchlist, null);
+    if(raw === null){
+      var d = CFG.defaultWatchlist.map(function(w,i){ return { symbol:w.symbol, category:w.category, favorite:!!w.favorite, order:(w.order!==undefined?w.order:i) }; });
+      U.store.set(CFG.storageKeys.watchlist, d);
+      return d;
+    }
+    var list = (Array.isArray(raw) ? raw : []).map(function(w,i){ return FC.normalizeWatchlistEntry(w, i); }).filter(function(w){ return !!w; });
+    return list;
+  }
+  function saveWatchlist(list){ U.store.set(CFG.storageKeys.watchlist, list); }
+  function getHoldings(){
+    var raw = U.store.get(CFG.storageKeys.holdings, []);
+    return (Array.isArray(raw) ? raw : []).map(function(h){
+      return { id:h.id, symbol:FC.normalizeSymbol(h.symbol, 'portable'), qty:h.qty, cost:h.cost };
+    });
+  }
+  function saveHoldings(list){ U.store.set(CFG.storageKeys.holdings, list); }
+  function getAlerts(){
+    var raw = U.store.get(CFG.storageKeys.alerts, []);
+    return (Array.isArray(raw) ? raw : []).map(function(a){ return FC.normalizeAlertEntry(a); }).filter(function(a){ return !!a; });
+  }
+  function saveAlerts(list){ U.store.set(CFG.storageKeys.alerts, list); }
+
+  /* ---------- 目录 ---------- */
+  async function loadCatalog(){
+    var urls = [CFG.catalog.primary, CFG.catalog.fallback];
+    for(var i=0;i<urls.length;i++){
+      try{
+        var res = await fetch(urls[i]);
+        if(!res.ok) continue;
+        var data = await res.json();
+        if(Array.isArray(data) && data.length > 50){ setCatalog(data); return true; }
+      }catch(e){ /* 试下一个来源 */ }
+    }
+    setCatalog(EMBEDDED_CATALOG);
+    return false;
+  }
+  function setCatalog(data){
+    state.catalog = data;
+    state.catalogBySymbol = {};
+    data.forEach(function(e){ state.catalogBySymbol[e.symbol] = e; });
+    state.catalogLoaded = true;
+  }
+  function catalogEntry(symbol){
+    var s = FC.normalizeSymbol(symbol, 'portable');
+    return state.catalogBySymbol[s] || null;
+  }
+  function displayName(symbol){
+    var e = catalogEntry(symbol);
+    if(e) return e.nameZh || e.nameEn || e.symbol;
+    var map = { 'fx-usd-cny':'美元/人民币', 'bitcoin':'比特币', 'ethereum':'以太坊', 'gold':'黄金', 'silver':'白银' };
+    return map[symbol] || symbol;
+  }
+  function categoryOf(symbol){
+    var e = catalogEntry(symbol);
+    if(e) return e.assetClass;
+    var w = getWatchlist().filter(function(x){ return x.symbol === FC.normalizeSymbol(symbol, 'portable'); })[0];
+    return w ? w.category : '';
+  }
+  function categoryLabel(id){
+    var c = CFG.categories.filter(function(x){ return x.id === id; })[0];
+    return c ? c.label : id;
+  }
+  function isMapped(symbol){
+    if(catalogEntry(symbol)) return true;
+    return ['bitcoin','ethereum','solana','binancecoin','ripple','dogecoin','gold','silver'].indexOf(FC.normalizeSymbol(symbol, 'portable')) >= 0;
+  }
+
+  /* ---------- 价格解析（不编造：无直连价返回 available:false） ---------- */
   function isResultStale(kind, res){
     if(!res || !res.ok) return false;
     var max = CFG.freshness && CFG.freshness[kind] ? CFG.freshness[kind].maxAgeMs : null;
     return FC.isStale(res.fetchedAt, max);
   }
-  function freshnessOf(kind, res){
-    if(!res || !res.ok) return '';
-    return FC.freshnessLabel(kind, res.fetchedAt);
+  function priceInfo(symbol){
+    var s = FC.normalizeSymbol(symbol, 'portable');
+    var e = catalogEntry(s);
+    var kind = e ? e.assetClass : '';
+    // 加密货币
+    if(state.crypto && state.crypto.ok && state.crypto.data[s]){
+      var stale = isResultStale('crypto', state.crypto);
+      return { symbol:s, kind:'crypto', price: stale ? null : state.crypto.data[s].usd,
+        change: stale ? null : state.crypto.data[s].usd_24h_change,
+        source: state.crypto.source, sourceUpdatedAt: state.crypto.sourceUpdatedAt, fetchedAt: state.crypto.fetchedAt,
+        stale: stale, available: !stale, error: stale ? '数据过期，请刷新' : (state.crypto.fallback ? '备用 Binance，无 24h 涨跌' : '') };
+    }
+    // 贵金属
+    if(s === 'gold' || s === 'silver'){
+      var m = s === 'gold' ? state.gold : state.silver;
+      var mStale = isResultStale('metal', m);
+      return { symbol:s, kind:'metal', price: (m && m.ok && !mStale) ? m.price : null, change: null,
+        source:'gold-api.com', sourceUpdatedAt: m && m.ok ? m.sourceUpdatedAt : null, fetchedAt: m ? m.fetchedAt : null,
+        stale: mStale, available: !!(m && m.ok && !mStale), error: mStale ? '数据过期，请刷新' : (m && !m.ok ? m.error : '') };
+    }
+    // 外汇：用 Frankfurter 汇率交叉算价（无涨跌幅）
+    var pair = s;
+    if(pair === 'fx-usd-cny') pair = 'USD/CNY';
+    if(pair.indexOf('/') > 0 && state.fx && state.fx.ok){
+      var parts = pair.split('/');
+      var rate = FC.convertCurrency(1, parts[0], parts[1], state.fx.rates);
+      var fStale = isResultStale('fx', state.fx);
+      return { symbol:s, kind:'fx', price: (rate === null || fStale) ? null : rate, change: null,
+        source: state.fx.source, sourceUpdatedAt: state.fx.sourceUpdatedAt, fetchedAt: state.fx.fetchedAt,
+        stale: fStale, available: rate !== null && !fStale, error: fStale ? '数据过期，请刷新' : (rate === null ? '该货币对暂无汇率' : '') };
+    }
+    // 指数 / 美股 / 中国股票 / 香港股票 / 原油：便携版无直连数字价，价格见 TradingView 图表
+    if(kind === 'index' || kind === 'us-stock' || kind === 'cn-stock' || kind === 'hk-stock'){
+      return { symbol:s, kind:kind, price:null, change:null, source:'TradingView',
+        sourceUpdatedAt:null, fetchedAt: state.lastRefresh, stale:false, available:false, error:'价格见图表' };
+    }
+    return { symbol:s, kind:kind, price:null, change:null, source:'—', sourceUpdatedAt:null,
+      fetchedAt:null, stale:false, available:false, error:'不可用' };
   }
-  function staleNoteFor(id){
-    if(state.crypto && (id==='bitcoin'||id==='ethereum'||id==='solana'||id==='binancecoin'||id==='ripple'||id==='dogecoin') && isResultStale('crypto', state.crypto)) return '数据过期，请刷新';
-    if(id==='gold' && isResultStale('metal', state.gold)) return '数据过期，请刷新';
-    if(id==='silver' && isResultStale('metal', state.silver)) return '数据过期，请刷新';
-    if(id==='fx-usd-cny' && isResultStale('fx', state.fx)) return '数据过期，请刷新';
+  function freshnessText(info){
+    if(!info) return '';
+    if(info.stale) return '过期';
+    if(info.kind === 'fx') return '日更';
+    if(info.kind === 'crypto' || info.kind === 'metal') return '近实时';
+    if(info.kind === 'index' || info.kind === 'us-stock' || info.kind === 'cn-stock' || info.kind === 'hk-stock') return '实时/延迟以 TradingView 为准';
     return '';
   }
-  function priceOf(id){
-    // 统一取价：crypto / metal / fx；TradingView 专属标的无直连价，返回 null（显示不可用）
-    // 过期数据返回 null，不把过期价当现价用
-    if(state.crypto && state.crypto.ok && state.crypto.data[id] && !isResultStale('crypto', state.crypto)) return state.crypto.data[id].usd;
-    if(id==='gold' && state.gold && state.gold.ok && !isResultStale('metal', state.gold)) return state.gold.price;
-    if(id==='silver' && state.silver && state.silver.ok && !isResultStale('metal', state.silver)) return state.silver.price;
-    if(id==='fx-usd-cny' && state.fx && state.fx.ok && state.fx.rates.CNY && !isResultStale('fx', state.fx)) return state.fx.rates.CNY;
-    return null;
-  }
-  function changeOf(id){
-    if(state.crypto && state.crypto.ok && state.crypto.data[id]) return state.crypto.data[id].usd_24h_change;
-    return null;
-  }
-  var LABELS = { bitcoin:'BTC', ethereum:'ETH', solana:'SOL', binancecoin:'BNB', ripple:'XRP', dogecoin:'DOGE', gold:'黄金 XAU', silver:'白银 XAG', 'fx-usd-cny':'USD/CNY' };
 
-  function renderFeatured(){
-    var wrap=$('featured'); if(!wrap) return;
-    var cards=[];
-    var fxStale = isResultStale('fx', state.fx), goldStale = isResultStale('metal', state.gold);
-    var cryptoSrc = state.crypto && state.crypto.ok ? state.crypto.source : 'CoinGecko';
-    var cryptoNote = state.crypto && state.crypto.fallback ? '备用 Binance，无 24h 涨跌' : '';
-    // 汇率
-    cards.push(card('USD / CNY', fxStale ? null : (state.fx && state.fx.ok ? U.formatNumber(state.fx.rates.CNY,4) : null), null, 'Frankfurter / ECB', fxStale ? '数据过期，请刷新' : (state.fx && !state.fx.ok ? state.fx.error : ''), freshnessOf('fx', state.fx), state.fx && state.fx.ok ? state.fx.sourceUpdatedAt : null));
-    cards.push(card('黄金 XAU', goldStale ? null : (state.gold && state.gold.ok ? U.formatNumber(state.gold.price,2)+' USD/oz' : null), null, 'gold-api.com', goldStale ? '数据过期，请刷新' : (state.gold && !state.gold.ok ? state.gold.error : ''), freshnessOf('metal', state.gold), state.gold && state.gold.ok ? state.gold.sourceUpdatedAt : null));
-    cards.push(card('BTC', priceOf('bitcoin')!=null?U.formatNumber(priceOf('bitcoin'),2)+' USD':null, changeOf('bitcoin'), cryptoSrc, staleNoteFor('bitcoin') || cryptoNote || (state.crypto && !state.crypto.ok ? state.crypto.error : ''), freshnessOf('crypto', state.crypto), state.crypto && state.crypto.ok ? state.crypto.sourceUpdatedAt : null));
-    cards.push(card('ETH', priceOf('ethereum')!=null?U.formatNumber(priceOf('ethereum'),2)+' USD':null, changeOf('ethereum'), cryptoSrc, staleNoteFor('ethereum') || cryptoNote || (state.crypto && !state.crypto.ok ? state.crypto.error : ''), freshnessOf('crypto', state.crypto), state.crypto && state.crypto.ok ? state.crypto.sourceUpdatedAt : null));
-    cards.push(card('标普 500','见下方 TradingView 概览',null,'TradingView', '', '实时/延迟以 TradingView 为准', null));
-    cards.push(card('纳斯达克 100','见下方 TradingView 概览',null,'TradingView', '', '实时/延迟以 TradingView 为准', null));
-    cards.push(card('美元指数 DXY','见下方 TradingView 概览',null,'TradingView', '', '实时/延迟以 TradingView 为准', null));
-    wrap.innerHTML=cards.join('');
-    function card(label, value, change, source, err, freshness, updatedAt){
-      var ch = change==null?'':('<span class="'+(change>=0?'up':'down')+'">'+U.formatPct(change)+' (24h)</span>');
-      var val = value==null ? '<span class="down">不可用</span>' : esc(value);
-      var note = err ? '<div class="small muted">'+esc(err)+'</div>' : '';
-      var meta = '<div class="small muted">来源：'+esc(source)+(freshness?' · 状态：'+esc(freshness):'')+(updatedAt?' · 更新：'+esc(U.formatLocalTime(updatedAt)):'')+'</div>';
-      return '<div class="card quote"><div class="small muted">'+esc(label)+'</div><div class="price">'+val+'</div><div class="small">'+ch+'</div>'+meta+note+'</div>';
-    }
-  }
-
+  /* ---------- 兑换区 ---------- */
   function renderConverter(){
     var from=$('fx-from').value, to=$('fx-to').value, amt=parseFloat($('fx-amount').value);
     var out=$('fx-result');
     if(!state.fx || !state.fx.ok){ out.textContent='汇率不可用：'+(state.fx?state.fx.error:'尚未加载'); return; }
     if(Number.isNaN(amt)){ out.textContent='请输入金额'; return; }
     if(isResultStale('fx', state.fx)){ out.textContent='汇率数据过期，请刷新'; return; }
-    // 换算走共享核心 FinanceCore.convertCurrency（Space 版共用同一逻辑）
     var rate = FC.convertCurrency(1, from, to, state.fx.rates);
     if(rate==null){ out.textContent='该货币对暂无汇率'; return; }
     out.innerHTML = U.formatNumber(amt,2)+' '+esc(from)+' = <strong>'+U.formatNumber(amt*rate,2)+' '+esc(to)+'</strong><br><span class="small muted">1 '+esc(from)+' = '+U.formatNumber(rate,4)+' '+esc(to)+' · 来源：'+esc(state.fx.source)+' · 状态：'+esc(FC.freshnessLabel('fx', state.fx.fetchedAt))+'</span>';
   }
 
-  function getList(key, fallback){ return U.store.get(CFG.storageKeys[key], fallback); }
-  function renderWatchlist(){
-    var list=getList('watchlist', ['bitcoin','ethereum','gold','fx-usd-cny']);
-    var wrap=$('watchlist'); if(!wrap) return;
-    wrap.innerHTML=list.map(function(id){
-      var p=priceOf(id), c=changeOf(id);
-      return '<div class="row"><span>'+esc(LABELS[id]||id)+'</span><span>'+(p==null?'<span class="down">不可用</span>':U.formatNumber(p,2)+' USD')+'</span><span class="'+(c!=null&&c>=0?'up':'down')+'">'+U.formatPct(c)+'</span><button class="btn danger" data-del="'+esc(id)+'">删除</button></div>';
-    }).join('') || '<p class="muted">自选为空。</p>';
-    wrap.querySelectorAll('[data-del]').forEach(function(b){ b.onclick=function(){ var l=getList('watchlist',[]).filter(function(x){return x!==b.getAttribute('data-del');}); U.store.set(CFG.storageKeys.watchlist,l); renderWatchlist(); }; });
+  /* ---------- 实时价格 7 分类 ---------- */
+  function rowData(w){
+    var info = priceInfo(w.symbol);
+    var e = catalogEntry(w.symbol);
+    return { entry:e, watch:w, info:info,
+      name: displayName(w.symbol),
+      code: e ? (e.code || '') : w.symbol,
+      price: info.price, change: info.change };
   }
-
-  function renderHoldings(){
-    var list=getList('holdings', []);
-    var wrap=$('holdings'); if(!wrap) return;
-    if(!list.length){ wrap.innerHTML='<p class="muted">暂无持仓。添加数量与成本后自动计算价值 / 盈亏 / 收益率。</p>'; return; }
-    wrap.innerHTML=list.map(function(h){
-      var p=priceOf(h.symbol);
-      var stale = staleNoteFor(h.symbol);
-      if(p==null) return '<div class="row"><span>'+esc(LABELS[h.symbol]||h.symbol)+'</span><span class="down">'+esc(stale || '价格不可用，无法估值')+'</span><button class="btn danger" data-hdel="'+h.id+'">删除</button></div>';
-      // 持仓计算走共享核心 FinanceCore.calcHolding
-      var r=FC.calcHolding(h.qty, h.cost, p);
-      return '<div class="row"><span>'+esc(LABELS[h.symbol]||h.symbol)+' × '+esc(h.qty)+'</span><span>现值 '+U.formatNumber(r.value,2)+' USD</span><span class="'+(r.pnl>=0?'up':'down')+'">盈亏 '+U.formatNumber(r.pnl,2)+'（'+U.formatPct(r.returnPct)+'）</span><button class="btn danger" data-hdel="'+h.id+'">删除</button></div>';
-    }).join('');
-    wrap.querySelectorAll('[data-hdel]').forEach(function(b){ b.onclick=function(){ var l=getList('holdings',[]).filter(function(x){return String(x.id)!==b.getAttribute('data-hdel');}); U.store.set(CFG.storageKeys.holdings,l); renderHoldings(); }; });
-  }
-
-  function renderAlerts(){
-    var list=getList('alerts', []);
-    var wrap=$('alerts'); if(!wrap) return;
-    wrap.innerHTML=list.map(function(a){
-      var p=priceOf(a.symbol);
-      var status = p==null ? '价格不可用' : ('当前 '+U.formatNumber(p,2)+' USD · '+(a.done?'已触发':'未触发'));
-      return '<div class="row"><span>'+esc(LABELS[a.symbol]||a.symbol)+' '+(a.direction==='above'?'≥':'≤')+' '+U.formatNumber(a.target,2)+'</span><span>'+esc(status)+'</span><button class="btn danger" data-adel="'+a.id+'">删除</button></div>';
-    }).join('') || '<p class="muted">暂无预警。页面打开时才会检查；关闭页面后不监控。</p>';
-    wrap.querySelectorAll('[data-adel]').forEach(function(b){ b.onclick=function(){ var l=getList('alerts',[]).filter(function(x){return String(x.id)!==b.getAttribute('data-adel');}); U.store.set(CFG.storageKeys.alerts,l); renderAlerts(); }; });
-  }
-
-  function checkAlerts(){
-    var list=getList('alerts', []), changed=false;
-    list.forEach(function(a){
-      if(a.done) return;
-      var p=priceOf(a.symbol); if(p==null) return;
-      var hit = FC.checkAlert(p, a.target, a.direction);
-      if(hit){ a.done=true; changed=true; notify('价格预警：'+(LABELS[a.symbol]||a.symbol)+' 已'+(a.direction==='above'?'≥':'≤')+' '+a.target+'，当前 '+U.formatNumber(p,2)+' USD'); }
+  function renderPrices(){
+    var wrap=$('price-categories'); if(!wrap) return;
+    var settings = getSettings();
+    var list = getWatchlist();
+    var favOnly = !!settings.favoritesOnly;
+    var order = settings.categoryOrder.slice();
+    CFG.categories.forEach(function(c){ if(order.indexOf(c.id) < 0) order.push(c.id); });
+    var html = '';
+    order.forEach(function(catId, idx){
+      var cat = CFG.categories.filter(function(c){ return c.id === catId; })[0];
+      if(!cat) return;
+      var items = list.filter(function(w){ return (w.category || categoryOf(w.symbol)) === catId; });
+      var rows = items.map(rowData);
+      if(favOnly) rows = rows.filter(function(r){ return r.watch.favorite; });
+      // 收藏置顶，再按设置排序
+      rows.sort(function(a,b){
+        if(a.watch.favorite !== b.watch.favorite) return a.watch.favorite ? -1 : 1;
+        return 0;
+      });
+      rows = FC.sortProducts(rows.map(function(r){ return { symbol:r.watch.symbol, name:r.name, price:r.price, change:r.change, _r:r }; }), settings.productSort)
+        .map(function(x){ return x._r; });
+      // 收藏置顶需在排序后仍生效：先按收藏分两组再分别排序
+      var favs = rows.filter(function(r){ return r.watch.favorite; });
+      var rest = rows.filter(function(r){ return !r.watch.favorite; });
+      rows = favs.concat(rest);
+      var collapsed = settings.collapsedCategories.indexOf(catId) >= 0;
+      var groupRows = {};
+      rows.forEach(function(r){
+        var g = (r.entry && r.entry.group) || '';
+        (groupRows[g] = groupRows[g] || []).push(r);
+      });
+      var body = '';
+      Object.keys(groupRows).forEach(function(g){
+        if(g) body += '<div class="small muted" style="margin-top:6px">— ' + esc(g) + ' —</div>';
+        body += groupRows[g].map(rowHtml).join('');
+      });
+      if(!rows.length) body = '<p class="muted small">' + (favOnly ? '本分类暂无收藏。' : '本分类暂无自选，点上方搜索添加产品。') + '</p>';
+      html += '<div class="cat" data-cat="'+esc(catId)+'">'
+        + '<div class="cat-head">'
+        + '<button class="btn secondary cat-toggle" data-cat="'+esc(catId)+'">'+(collapsed ? '▶' : '▼')+' '+esc(cat.label)+' ('+items.length+')</button>'
+        + '<span class="small muted">来源：'+esc(cat.source)+'</span>'
+        + '<span class="cat-move"><button class="btn secondary" data-move="-1" data-cat="'+esc(catId)+'" '+(idx===0?'disabled':'')+'>↑</button>'
+        + '<button class="btn secondary" data-move="1" data-cat="'+esc(catId)+'" '+(idx===order.length-1?'disabled':'')+'>↓</button></span>'
+        + '</div>'
+        + (collapsed ? '' : '<div class="cat-body">'+body+'</div>')
+        + '</div>';
     });
-    if(changed){ U.store.set(CFG.storageKeys.alerts,list); renderAlerts(); }
+    wrap.innerHTML = html || '<p class="muted">自选为空。</p>';
+    wrap.querySelectorAll('.cat-toggle').forEach(function(b){
+      b.onclick = function(){
+        var s = getSettings(), id = b.getAttribute('data-cat');
+        var i = s.collapsedCategories.indexOf(id);
+        if(i >= 0) s.collapsedCategories.splice(i, 1); else s.collapsedCategories.push(id);
+        saveSettings(); renderPrices();
+      };
+    });
+    wrap.querySelectorAll('[data-move]').forEach(function(b){
+      b.onclick = function(){
+        var s = getSettings(), id = b.getAttribute('data-cat'), d = Number(b.getAttribute('data-move'));
+        var i = s.categoryOrder.indexOf(id);
+        var j = i + d;
+        if(i < 0 || j < 0 || j >= s.categoryOrder.length) return;
+        var t = s.categoryOrder[i]; s.categoryOrder[i] = s.categoryOrder[j]; s.categoryOrder[j] = t;
+        saveSettings(); renderPrices();
+      };
+    });
+    wrap.querySelectorAll('[data-open]').forEach(function(el){
+      el.onclick = function(){ openDetail(el.getAttribute('data-open')); };
+    });
+    wrap.querySelectorAll('[data-fav]').forEach(function(b){
+      b.onclick = function(ev){
+        ev.stopPropagation();
+        var sym = b.getAttribute('data-fav');
+        var l = getWatchlist();
+        l.forEach(function(w){ if(w.symbol === sym) w.favorite = !w.favorite; });
+        saveWatchlist(l); renderPrices(); if(state.view === 'detail') renderDetailHeader();
+      };
+    });
+    wrap.querySelectorAll('[data-del]').forEach(function(b){
+      b.onclick = function(ev){
+        ev.stopPropagation();
+        var sym = b.getAttribute('data-del');
+        saveWatchlist(getWatchlist().filter(function(w){ return w.symbol !== sym; }));
+        renderPrices(); renderHoldings(); renderRankings();
+      };
+    });
+  }
+  function rowHtml(r){
+    var info = r.info;
+    var priceHtml, changeHtml;
+    if(info.stale){ priceHtml = '<span class="down">数据过期</span>'; changeHtml = '<span class="down">请刷新</span>'; }
+    else if(info.price === null || info.price === undefined){
+      priceHtml = info.available === false && info.error === '价格见图表'
+        ? '<span class="muted">图表查看</span>' : '<span class="down">不可用</span>';
+      changeHtml = '<span class="muted">--</span>';
+    } else {
+      priceHtml = esc(U.formatNumber(info.price, info.kind === 'fx' ? 4 : 2));
+      changeHtml = info.change === null || info.change === undefined
+        ? '<span class="muted">--</span>'
+        : '<span class="'+(info.change >= 0 ? 'up' : 'down')+'">'+U.formatPct(info.change)+'</span>';
+    }
+    var star = r.watch.favorite ? '★' : '☆';
+    return '<div class="row price-row" data-open="'+esc(r.watch.symbol)+'" style="cursor:pointer">'
+      + '<span><button class="btn secondary star" data-fav="'+esc(r.watch.symbol)+'">'+star+'</button> '
+      + esc(r.name) + ' <span class="small muted">'+esc(r.code)+'</span></span>'
+      + '<span>'+priceHtml+'</span><span>'+changeHtml+'</span>'
+      + '<button class="btn danger" data-del="'+esc(r.watch.symbol)+'">删除</button></div>';
+  }
+
+  /* ---------- 搜索 ---------- */
+  function renderSearchResults(q){
+    var wrap = $('search-results'); if(!wrap) return;
+    if(!q || !q.trim()){ wrap.innerHTML = ''; return; }
+    var results = FC.searchCatalog(state.catalog, q).slice(0, 8);
+    if(!results.length){ wrap.innerHTML = '<p class="muted small">目录中无此产品：“'+esc(q)+'”。可试代码、中文名或拼音。</p>'; return; }
+    var mine = {};
+    getWatchlist().forEach(function(w){ mine[w.symbol] = true; });
+    wrap.innerHTML = results.map(function(e){
+      var inList = !!mine[e.symbol];
+      return '<div class="row"><span>'+esc(e.nameZh || e.nameEn || e.symbol)+' <span class="small muted">'+esc(e.code)+' · '+esc(categoryLabel(e.assetClass))+'</span></span>'
+        + '<span><button class="btn secondary" data-sopen="'+esc(e.symbol)+'">详情</button> '
+        + (inList ? '<span class="small muted">已在自选</span>' : '<button class="btn" data-sadd="'+esc(e.symbol)+'">＋自选</button>') + '</span></div>';
+    }).join('');
+    wrap.querySelectorAll('[data-sopen]').forEach(function(b){ b.onclick = function(){ openDetail(b.getAttribute('data-sopen')); }; });
+    wrap.querySelectorAll('[data-sadd]').forEach(function(b){
+      b.onclick = function(){
+        var sym = b.getAttribute('data-sadd');
+        var l = getWatchlist();
+        if(!l.some(function(w){ return w.symbol === sym; })){
+          l.push({ symbol:sym, category:categoryOf(sym), favorite:false, order:l.length });
+          saveWatchlist(l);
+        }
+        renderSearchResults($('search-input').value); renderPrices();
+      };
+    });
+  }
+
+  /* ---------- 排行榜（Top 10，只显示名称/价格/涨跌幅） ---------- */
+  function rankingItems(){
+    var items = [], excludedStale = 0, excludedNoChange = 0;
+    if(state.markets && state.markets.ok){
+      state.markets.data.forEach(function(c){
+        var stale = FC.isStale(state.markets.fetchedAt, CFG.freshness.crypto.maxAgeMs);
+        if(stale){ excludedStale++; return; }
+        if(typeof c.price_change_percentage_24h !== 'number'){ excludedNoChange++; return; }
+        items.push({ symbol:c.id, name:c.name, price:c.current_price, change:c.price_change_percentage_24h, category:'crypto', source:'CoinGecko' });
+      });
+    }
+    // 外汇/贵金属有价但无涨跌幅，不进涨跌榜（计数说明）
+    ['USD/CNY','USD/THB','USD/HKD','EUR/USD','GBP/USD','USD/JPY'].forEach(function(){
+      if(state.fx && state.fx.ok) excludedNoChange++;
+    });
+    if(state.gold && state.gold.ok) excludedNoChange++;
+    if(state.silver && state.silver.ok) excludedNoChange++;
+    return { items:items, excludedStale:excludedStale, excludedNoChange:excludedNoChange };
+  }
+  function renderRankings(){
+    var wrap=$('rankings'); if(!wrap) return;
+    var r = rankingItems();
+    var list = r.items.slice();
+    if(state.rankFilter !== 'all') list = list.filter(function(x){ return x.category === state.rankFilter; });
+    list.sort(function(a,b){ return state.rankTab === 'gainers' ? b.change - a.change : a.change - b.change; });
+    list = list.slice(0, 10);
+    var rows = list.map(function(x, i){
+      return '<div class="row" data-open="'+esc(x.symbol)+'" style="cursor:pointer"><span>'+(i+1)+'. '+esc(x.name)+'</span><span>'+esc(U.formatNumber(x.price, 2))+' USD</span><span class="'+(x.change>=0?'up':'down')+'">'+U.formatPct(x.change)+'</span></div>';
+    }).join('');
+    var note = '';
+    if(!list.length){
+      note = state.rankFilter === 'all'
+        ? '<p class="muted">暂无排行数据（加密货币接口不可用时显示）。</p>'
+        : '<p class="muted">该分类暂无涨跌幅数据（无免费直连涨跌接口）。</p>';
+    } else {
+      note = '<p class="small muted">来源：CoinGecko · 更新：'+esc(U.formatLocalTime(state.markets ? state.markets.sourceUpdatedAt : null))
+        + (r.excludedStale ? ' · 已排除过期标的 '+r.excludedStale+' 个' : '')
+        + (r.excludedNoChange ? ' · 已排除无涨跌幅数据的标的 '+r.excludedNoChange+' 个' : '') + '</p>';
+    }
+    wrap.innerHTML = rows + note;
+    wrap.querySelectorAll('[data-open]').forEach(function(el){ el.onclick = function(){ openDetail(el.getAttribute('data-open')); }; });
+    var g = $('rank-gainers'), l = $('rank-losers');
+    if(g){ g.className = 'btn' + (state.rankTab === 'gainers' ? '' : ' secondary'); }
+    if(l){ l.className = 'btn' + (state.rankTab === 'losers' ? '' : ' secondary'); }
+  }
+
+  /* ---------- 预警 ---------- */
+  function alertStatusLabel(a){
+    var s = FC.alertStatusFromLegacy(a);
+    return s === 'triggered' ? '已触发' : (s === 'paused' ? '已暂停' : '启用中');
+  }
+  function renderAlertSummary(){
+    var wrap = $('alert-summary'); if(!wrap) return;
+    var list = getAlerts();
+    var trig = list.filter(function(a){ return FC.alertStatusFromLegacy(a) === 'triggered'; }).length;
+    var act = list.filter(function(a){ return FC.alertStatusFromLegacy(a) === 'active'; }).length;
+    var pau = list.filter(function(a){ return FC.alertStatusFromLegacy(a) === 'paused'; }).length;
+    if(!list.length){ wrap.innerHTML = '<p class="muted">暂无预警。</p>'; $('alerts-overview').innerHTML = ''; return; }
+    wrap.innerHTML = '<p>已触发 '+trig+' · 启用中 '+act+' · 已暂停 '+pau+'</p>';
+    var latest = list.slice().sort(function(a,b){ return (b.id||0) - (a.id||0); }).slice(0, 3);
+    $('alerts-overview').innerHTML = latest.map(function(a){
+      var info = priceInfo(a.symbol);
+      var cur = info.price === null ? '价格不可用' : U.formatNumber(info.price, 2);
+      return '<div class="row"><span>'+esc(displayName(a.symbol))+' '+(a.direction==='above'?'≥':'≤')+' '+esc(U.formatNumber(a.target,2))+'</span><span>'+esc(cur)+'</span><span>'+esc(alertStatusLabel(a))+'</span></div>';
+    }).join('');
+  }
+  function alertRowHtml(a){
+    var info = priceInfo(a.symbol);
+    var cur = info.price === null ? '价格不可用' : U.formatNumber(info.price, 2);
+    var status = FC.alertStatusFromLegacy(a);
+    if(state.editingAlertId === String(a.id)){
+      return '<div class="row"><span>'+esc(displayName(a.symbol))+'</span>'
+        + '<span><select id="alert-edit-dir"><option value="above"'+(a.direction==='above'?' selected':'')+'>≥ 高于</option><option value="below"'+(a.direction==='below'?' selected':'')+'>≤ 低于</option></select> '
+        + '<input id="alert-edit-target" type="number" step="any" value="'+esc(a.target)+'" style="width:110px"></span>'
+        + '<span><button class="btn" data-asave="'+esc(a.id)+'">保存</button> <button class="btn secondary" data-acancel>取消</button></span></div>';
+    }
+    var toggleBtn = status === 'paused'
+      ? '<button class="btn secondary" data-atoggle="'+esc(a.id)+'">启用</button>'
+      : (status === 'triggered'
+        ? '<button class="btn secondary" data-atoggle="'+esc(a.id)+'">重新启用</button>'
+        : '<button class="btn secondary" data-atoggle="'+esc(a.id)+'">暂停</button>');
+    return '<div class="row"><span>'+esc(displayName(a.symbol))+' '+(a.direction==='above'?'≥':'≤')+' '+esc(U.formatNumber(a.target,2))+'</span>'
+      + '<span>当前 '+esc(cur)+' · '+esc(alertStatusLabel(a))+'</span>'
+      + '<span>'+toggleBtn+' <button class="btn secondary" data-aedit="'+esc(a.id)+'">编辑</button> <button class="btn danger" data-adel="'+esc(a.id)+'">删除</button></span></div>';
+  }
+  function renderAlertsFull(){
+    var wrap = $('alerts-full'); if(!wrap) return;
+    var list = getAlerts();
+    wrap.innerHTML = list.length ? list.map(alertRowHtml).join('') : '<p class="muted">暂无预警。页面打开时才会检查；关闭页面后不监控。</p>';
+    bindAlertRowButtons(wrap);
+  }
+  function bindAlertRowButtons(scope){
+    scope.querySelectorAll('[data-adel]').forEach(function(b){
+      b.onclick = function(){
+        saveAlerts(getAlerts().filter(function(x){ return String(x.id) !== b.getAttribute('data-adel'); }));
+        renderAlertSummary(); renderAlertsFull(); if(state.view === 'detail') renderDetailAlerts();
+      };
+    });
+    scope.querySelectorAll('[data-atoggle]').forEach(function(b){
+      b.onclick = function(){
+        var list = getAlerts();
+        list.forEach(function(x){
+          if(String(x.id) === b.getAttribute('data-atoggle')){
+            var s = FC.alertStatusFromLegacy(x);
+            if(s === 'paused'){ x.status = 'active'; x.done = false; }
+            else if(s === 'triggered'){ x.status = 'active'; x.done = false; }
+            else { x.status = 'paused'; }
+          }
+        });
+        saveAlerts(list); renderAlertSummary(); renderAlertsFull(); if(state.view === 'detail') renderDetailAlerts();
+      };
+    });
+    scope.querySelectorAll('[data-aedit]').forEach(function(b){
+      b.onclick = function(){ state.editingAlertId = b.getAttribute('data-aedit'); renderAlertsFull(); if(state.view === 'detail') renderDetailAlerts(); };
+    });
+    scope.querySelectorAll('[data-acancel]').forEach(function(b){
+      b.onclick = function(){ state.editingAlertId = null; renderAlertsFull(); if(state.view === 'detail') renderDetailAlerts(); };
+    });
+    scope.querySelectorAll('[data-asave]').forEach(function(b){
+      b.onclick = function(){
+        var dirEl = $('alert-edit-dir') || $('detail-alert-edit-dir');
+        var tgtEl = $('alert-edit-target') || $('detail-alert-edit-target');
+        var target = tgtEl ? parseFloat(tgtEl.value) : NaN;
+        if(Number.isNaN(target)){ alert('请填写目标价'); return; }
+        var list = getAlerts();
+        list.forEach(function(x){
+          if(String(x.id) === b.getAttribute('data-asave')){
+            x.target = target; x.direction = dirEl ? dirEl.value : x.direction;
+            if(FC.alertStatusFromLegacy(x) === 'triggered'){ x.status = 'active'; x.done = false; }
+          }
+        });
+        state.editingAlertId = null;
+        saveAlerts(list); renderAlertSummary(); renderAlertsFull(); if(state.view === 'detail') renderDetailAlerts();
+      };
+    });
+  }
+  function checkAlerts(){
+    var list = getAlerts(), changed = false;
+    list.forEach(function(a){
+      if(FC.alertStatusFromLegacy(a) !== 'active') return;
+      var info = priceInfo(a.symbol);
+      if(info.price === null || info.price === undefined) return;
+      if(FC.checkAlert(info.price, a.target, a.direction)){
+        a.status = 'triggered'; a.done = true; changed = true;
+        notify('价格预警：'+displayName(a.symbol)+' 已'+(a.direction==='above'?'≥':'≤')+' '+a.target+'，当前 '+U.formatNumber(info.price,2));
+      }
+    });
+    if(changed){ saveAlerts(list); renderAlertSummary(); renderAlertsFull(); if(state.view === 'detail') renderDetailAlerts(); }
   }
   function notify(msg){
     var banner=$('alert-banner'); if(banner){ banner.textContent='🔔 '+msg; banner.hidden=false; }
     if('Notification' in window && Notification.permission==='granted'){ try{ new Notification('Global Finance Terminal', {body:msg}); }catch(e){} }
   }
 
-  // ---- 数据备份：JSON / CSV 导出与恢复（规范见 shared/specs/finance-terminal-v1.md） ----
+  /* ---------- 持仓 ---------- */
+  function holdingRowHtml(h){
+    var info = priceInfo(h.symbol);
+    if(state.editingHoldingId === String(h.id)){
+      return '<div class="row"><span>'+esc(displayName(h.symbol))+'</span>'
+        + '<span>数量 <input id="holding-edit-qty" type="number" step="any" value="'+esc(h.qty)+'" style="width:90px"> 成本 <input id="holding-edit-cost" type="number" step="any" value="'+esc(h.cost)+'" style="width:110px"></span>'
+        + '<span><button class="btn" data-hsave="'+esc(h.id)+'">保存</button> <button class="btn secondary" data-hcancel>取消</button></span></div>';
+    }
+    if(info.price === null || info.price === undefined){
+      return '<div class="row"><span>'+esc(displayName(h.symbol))+' × '+esc(h.qty)+'</span><span class="down">'+esc(info.stale ? '数据过期，请刷新' : (info.error === '价格见图表' ? '无直连价，估值见图表' : '价格不可用，无法估值'))+'</span><span><button class="btn secondary" data-hedit="'+esc(h.id)+'">编辑</button> <button class="btn danger" data-hdel="'+esc(h.id)+'">删除</button></span></div>';
+    }
+    var r = FC.calcHolding(h.qty, h.cost, info.price);
+    return '<div class="row"><span>'+esc(displayName(h.symbol))+' × '+esc(h.qty)+'</span><span>现值 '+U.formatNumber(r.value,2)+' USD</span><span class="'+(r.pnl>=0?'up':'down')+'">盈亏 '+U.formatNumber(r.pnl,2)+'（'+U.formatPct(r.returnPct)+'）</span><span><button class="btn secondary" data-hedit="'+esc(h.id)+'">编辑</button> <button class="btn danger" data-hdel="'+esc(h.id)+'">删除</button></span></div>';
+  }
+  function renderHoldings(){
+    var wrap=$('holdings'); if(!wrap) return;
+    var list = getHoldings();
+    var sum = $('holdings-summary');
+    if(!list.length){
+      wrap.innerHTML='<p class="muted">暂无持仓。添加数量与成本后自动计算价值 / 盈亏 / 收益率。</p>';
+      if(sum) sum.textContent = '';
+      return;
+    }
+    var totalValue = 0, totalPnl = 0, valued = 0;
+    list.forEach(function(h){
+      var info = priceInfo(h.symbol);
+      if(info.price !== null && info.price !== undefined){
+        var r = FC.calcHolding(h.qty, h.cost, info.price);
+        totalValue += r.value; totalPnl += r.pnl; valued++;
+      }
+    });
+    if(sum) sum.textContent = valued ? ('可估值 '+valued+' 项 · 总现值 '+U.formatNumber(totalValue,2)+' USD · 总盈亏 '+U.formatNumber(totalPnl,2)+' USD（其余无直连价未计入）') : '全部持仓暂无直连价，无法估值。';
+    wrap.innerHTML = list.map(holdingRowHtml).join('');
+    bindHoldingRowButtons(wrap);
+  }
+  function bindHoldingRowButtons(scope){
+    scope.querySelectorAll('[data-hdel]').forEach(function(b){
+      b.onclick = function(){
+        saveHoldings(getHoldings().filter(function(x){ return String(x.id) !== b.getAttribute('data-hdel'); }));
+        renderHoldings(); if(state.view === 'detail') renderDetailHoldings();
+      };
+    });
+    scope.querySelectorAll('[data-hedit]').forEach(function(b){
+      b.onclick = function(){ state.editingHoldingId = b.getAttribute('data-hedit'); renderHoldings(); if(state.view === 'detail') renderDetailHoldings(); };
+    });
+    scope.querySelectorAll('[data-hcancel]').forEach(function(b){
+      b.onclick = function(){ state.editingHoldingId = null; renderHoldings(); if(state.view === 'detail') renderDetailHoldings(); };
+    });
+    scope.querySelectorAll('[data-hsave]').forEach(function(b){
+      b.onclick = function(){
+        var q = parseFloat(($('holding-edit-qty') || {}).value);
+        var c = parseFloat(($('holding-edit-cost') || {}).value);
+        if(Number.isNaN(q) || Number.isNaN(c)){ alert('请填写数量与成本'); return; }
+        var list = getHoldings();
+        list.forEach(function(x){ if(String(x.id) === b.getAttribute('data-hsave')){ x.qty = q; x.cost = c; } });
+        state.editingHoldingId = null;
+        saveHoldings(list); renderHoldings(); if(state.view === 'detail') renderDetailHoldings();
+      };
+    });
+  }
+
+  /* ---------- 详情页 ---------- */
+  function openDetail(symbol){
+    state.detailSymbol = FC.normalizeSymbol(symbol, 'portable');
+    state.detailRange = '1D';
+    state.view = 'detail';
+    $('view-home').hidden = true;
+    $('view-detail').hidden = false;
+    renderDetail();
+    window.scrollTo(0, 0);
+  }
+  function closeDetail(){
+    state.view = 'home';
+    state.detailSymbol = null;
+    $('view-detail').hidden = true;
+    $('view-home').hidden = false;
+  }
+  function renderDetail(){
+    renderDetailHeader();
+    renderDetailRanges();
+    renderDetailChart();
+    renderDetailHoldings();
+    renderDetailAlerts();
+  }
+  function renderDetailHeader(){
+    var sym = state.detailSymbol;
+    var e = catalogEntry(sym);
+    var info = priceInfo(sym);
+    $('detail-name').textContent = displayName(sym) + (e && e.code ? ' (' + e.code + ')' : '');
+    $('detail-sub').textContent = (e ? categoryLabel(e.assetClass) + ' · ' + (e.exchangeZh || e.exchange || '') + ' · ' + (e.currency || '') : sym);
+    if(info.stale){ $('detail-price').textContent = '数据过期，请刷新'; }
+    else if(info.price === null || info.price === undefined){ $('detail-price').textContent = info.error === '价格见图表' ? '价格见下方图表' : '价格不可用'; }
+    else { $('detail-price').textContent = U.formatNumber(info.price, info.kind === 'fx' ? 4 : 2) + (info.kind === 'fx' ? '' : ' USD'); }
+    $('detail-change').innerHTML = info.change === null || info.change === undefined
+      ? '<span class="muted">24h 涨跌幅 --</span>'
+      : '<span class="'+(info.change>=0?'up':'down')+'">24h '+U.formatPct(info.change)+'</span>';
+    $('detail-meta').textContent = '来源：' + info.source + ' · 状态：' + freshnessText(info)
+      + (info.sourceUpdatedAt ? ' · 更新：' + U.formatLocalTime(info.sourceUpdatedAt) : '')
+      + (info.error && info.error !== '价格见图表' ? ' · ' + info.error : '');
+    var inList = getWatchlist().some(function(w){ return w.symbol === sym; });
+    $('detail-watch').textContent = inList ? '已在自选' : '＋ 加入自选';
+    var fav = getWatchlist().filter(function(w){ return w.symbol === sym; })[0];
+    $('detail-fav').textContent = (fav && fav.favorite) ? '★ 已收藏' : '☆ 收藏';
+    var rc = $('detail-range-change');
+    if(rc) rc.textContent = info.change === null || info.change === undefined
+      ? '区间涨跌幅：24h --；更长区间见图表。'
+      : '区间涨跌幅：24h ' + U.formatPct(info.change) + '；更长区间见图表。';
+  }
+  function renderDetailRanges(){
+    var wrap = $('detail-ranges'); if(!wrap) return;
+    wrap.innerHTML = CFG.chartRanges.map(function(r){
+      return '<button class="btn' + (state.detailRange === r.id ? '' : ' secondary') + '" data-range="'+r.id+'">'+r.label+'</button>';
+    }).join('');
+    wrap.querySelectorAll('[data-range]').forEach(function(b){
+      b.onclick = function(){ state.detailRange = b.getAttribute('data-range'); renderDetailRanges(); renderDetailChart(); };
+    });
+    var ind = $('detail-indicator');
+    if(ind) ind.value = state.detailIndicator;
+  }
+  function indicatorStudies(){
+    switch(state.detailIndicator){
+      case 'ma': return ['STD;MA%1Cross'];
+      case 'rsi': return ['STD;RSI'];
+      case 'macd': return ['STD;MACD'];
+      case 'all': return ['STD;MA%1Cross', 'STD;RSI', 'STD;MACD'];
+      default: return [];
+    }
+  }
+  function renderDetailChart(){
+    var e = catalogEntry(state.detailSymbol);
+    var tv = e ? e.tradingViewSymbol : state.detailSymbol;
+    var range = CFG.chartRanges.filter(function(r){ return r.id === state.detailRange; })[0] || CFG.chartRanges[0];
+    CH.renderChart($('detail-chart'), tv, { interval: range.interval, studies: indicatorStudies() });
+  }
+  function renderDetailHoldings(){
+    var wrap = $('detail-holdings'); if(!wrap) return;
+    var list = getHoldings().filter(function(h){ return h.symbol === state.detailSymbol; });
+    var section = $('detail-holding-section');
+    if(!list.length){
+      wrap.innerHTML = '<p class="muted small">该产品暂无持仓。</p>';
+      if(section) section.querySelector('h2').textContent = '持仓（暂无）';
+      return;
+    }
+    if(section) section.querySelector('h2').textContent = '持仓';
+    wrap.innerHTML = list.map(holdingRowHtml).join('');
+    bindHoldingRowButtons(wrap);
+  }
+  function renderDetailAlerts(){
+    var wrap = $('detail-alerts'); if(!wrap) return;
+    var list = getAlerts().filter(function(a){ return a.symbol === state.detailSymbol; });
+    wrap.innerHTML = list.length ? list.map(alertRowHtml).join('') : '<p class="muted small">该产品暂无预警。</p>';
+    bindAlertRowButtons(wrap);
+  }
+
+  /* ---------- 市场时钟（底部小字条） ---------- */
+  function renderClock(){
+    var wrap=$('market-clock'); if(!wrap) return;
+    var now=new Date();
+    wrap.textContent = CFG.markets.map(function(m){
+      var local = new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:m.tz}).format(now);
+      var parts=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:m.tz}).formatToParts(now);
+      var hh=Number(parts.find(function(p){return p.type==='hour';}).value), mm=Number(parts.find(function(p){return p.type==='minute';}).value);
+      var mins=hh*60+mm;
+      function toMin(s){ var a=s.split(':'); return Number(a[0])*60+Number(a[1]); }
+      var day = new Date(new Intl.DateTimeFormat('en-US',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:m.tz}).format(now)).getDay();
+      var open = m.days.indexOf(day) >= 0 && mins >= toMin(m.open) && mins < toMin(m.close);
+      return m.name+' '+local+' '+(open?'开市':'闭市');
+    }).join(' · ') + '（粗算：常规交易时段与周一至周五，未计午休/节假日/夏令时）';
+  }
+
+  /* ---------- 数据备份：JSON / CSV 导出与恢复（合并去重，规范 v2 §3） ---------- */
   function dateStamp(){ var d=new Date(); return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0'); }
   function downloadBlob(filename, content, mime){
     var blob=new Blob([content], {type:mime||'application/octet-stream'});
     var a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=filename;
     document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
-  function getSettings(){ return { baseCurrency:'USD', autoRefresh:state.auto }; }
-  function collectBackup(){ return FC.buildBackup({ watchlist:getList('watchlist',[]), holdings:getList('holdings',[]), alerts:getList('alerts',[]), settings:getSettings() }); }
+  function getSettingsForBackup(){ return getSettings(); }
+  function collectBackup(){ return FC.buildBackup({ watchlist:getWatchlist(), holdings:getHoldings(), alerts:getAlerts(), settings:getSettingsForBackup() }); }
   function setBackupStatus(msg, isErr){
     var el=$('backup-status'); if(!el) return;
     el.textContent=msg; el.style.color=isErr?'#ff6b6b':'';
   }
-  function applyBackup(data){
-    U.store.set(CFG.storageKeys.watchlist, data.watchlist);
-    U.store.set(CFG.storageKeys.holdings, data.holdings);
-    U.store.set(CFG.storageKeys.alerts, data.alerts);
-    if(data.settings && typeof data.settings.autoRefresh==='boolean'){
-      state.auto=data.settings.autoRefresh;
-      var t=$('auto-toggle'); if(t) t.textContent=state.auto?'暂停自动刷新':'恢复自动刷新';
-      if(state.auto) startAuto(); else stopAuto();
+  function unmappedNote(symbols){
+    var un = (symbols || []).filter(function(s){ return !isMapped(s) && !catalogEntry(s); });
+    return un.length ? '（未映射符号 '+un.slice(0,5).join('、')+' 已原样保留）' : '';
+  }
+  function applyMergedBackup(data, label){
+    var cur = { watchlist:getWatchlist(), holdings:getHoldings(), alerts:getAlerts() };
+    var r = FC.mergeBackup(cur, data);
+    saveWatchlist(r.merged.watchlist); saveHoldings(r.merged.holdings); saveAlerts(r.merged.alerts);
+    if(data.settings){
+      var s = getSettings();
+      Object.keys(data.settings).forEach(function(k){ s[k] = data.settings[k]; });
+      saveSettings();
     }
-    renderWatchlist(); renderHoldings(); renderAlerts(); renderConverter();
+    renderAll();
+    var totalImp = r.imported.watchlist + r.imported.holdings + r.imported.alerts;
+    var totalSkip = r.skipped.watchlist + r.skipped.holdings + r.skipped.alerts;
+    setBackupStatus(label+'：已导入 '+totalImp+' 项（自选 '+r.imported.watchlist+'、持仓 '+r.imported.holdings+'、预警 '+r.imported.alerts+'），跳过重复 '+totalSkip+' 项。'
+      + unmappedNote((data.watchlist||[]).map(function(w){ return typeof w === 'string' ? w : w.symbol; })));
+    return r;
   }
   function readFileAsText(file){
     return new Promise(function(resolve, reject){
@@ -161,88 +677,135 @@
     });
   }
 
-  function renderRankings(){
-    var wrap=$('rankings'); if(!wrap) return;
-    if(!state.markets || !state.markets.ok){ wrap.innerHTML='<p class="down">排行不可用：'+esc(state.markets?state.markets.error:'尚未加载')+'</p>'; return; }
-    var d=state.markets.data.slice();
-    var byChange=d.slice().sort(function(a,b){return (b.price_change_percentage_24h||0)-(a.price_change_percentage_24h||0);});
-    var byVol=d.slice().sort(function(a,b){return (b.total_volume||0)-(a.total_volume||0);});
-    function rows(arr, key){ return arr.slice(0,5).map(function(c){ return '<div class="row"><span>'+esc(c.symbol.toUpperCase())+' / '+esc(c.name)+'</span><span>'+U.formatNumber(c.current_price,2)+' USD</span><span>'+(key==='vol'? '成交量 '+U.formatNumber(c.total_volume,0) : U.formatPct(c.price_change_percentage_24h))+'</span></div>'; }).join(''); }
-    wrap.innerHTML='<h3>涨幅榜（24h，仅真实数据）</h3>'+rows(byChange)+'<h3>跌幅榜（24h）</h3>'+rows(byChange.slice().reverse())+'<h3>成交量榜（24h）</h3>'+rows(byVol,'vol')+'<p class="small muted">来源：CoinGecko · 更新：'+U.formatLocalTime(state.markets.updatedAt)+' · 状态：'+FC.freshnessLabel('crypto', state.markets.fetchedAt)+(isResultStale('crypto', state.markets)?' · 数据过期，请刷新':'')+'</p>';
-  }
-
-  function renderClock(){
-    var wrap=$('market-clock'); if(!wrap) return;
-    var now=new Date();
-    wrap.innerHTML=CFG.markets.map(function(m){
-      var local = new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:m.tz}).format(now);
-      var day = Number(new Intl.DateTimeFormat('en-US',{weekday:'short',timeZone:m.tz}).format(now)==='Sun'?0: new Date(new Intl.DateTimeFormat('en-US',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:m.tz}).format(now)).getDay());
-      // 用该时区当地小时/分钟粗算开闭市
-      var parts=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:m.tz}).formatToParts(now);
-      var hh=Number(parts.find(function(p){return p.type==='hour';}).value), mm=Number(parts.find(function(p){return p.type==='minute';}).value);
-      var mins=hh*60+mm;
-      function toMin(s){ var a=s.split(':'); return Number(a[0])*60+Number(a[1]); }
-      var isWeekday=m.days.indexOf(day)>=0;
-      var open=isWeekday && mins>=toMin(m.open) && mins<toMin(m.close);
-      return '<div class="row"><span>'+esc(m.name)+'</span><span>'+local+'</span><span class="'+(open?'up':'muted')+'">'+(open?'● 开市':'○ 闭市')+'</span><span class="small muted">'+esc(m.open)+'–'+esc(m.close)+'</span></div>';
-    }).join('')+'<p class="small muted">粗算规则：按常规交易时段与周一至周五判断，未计入午休、节假日与夏令时调整。</p>';
-  }
-
+  /* ---------- 刷新 ---------- */
   async function refreshAll(){
     $('refresh-status').textContent='刷新中…';
     var fxP=API.getFxRates('USD'), cP=API.getCryptoPrices(), gP=API.getMetalPrice('gold'), sP=API.getMetalPrice('silver'), mP=API.getCryptoMarkets();
     var fx=await fxP, c=await cP, g=await gP, s=await sP, m=await mP;
     state.fx=fx; state.crypto=c; state.gold=g; state.silver=s; state.markets=m; state.lastRefresh=new Date();
-    setSource('fx-source', fx.ok?fx.source:'Frankfurter / ECB 或备用', fx.updatedAt, fx.ok, fx.error, 'fx', fx.fetchedAt);
-    setSource('crypto-source', c.ok?c.source:'CoinGecko', c.updatedAt, c.ok, c.error, 'crypto', c.fetchedAt);
-    setSource('metal-source','gold-api.com', g.updatedAt, g.ok, g.error, 'metal', g.fetchedAt);
-    renderFeatured(); renderConverter(); renderWatchlist(); renderHoldings(); renderAlerts(); renderRankings(); renderClock(); checkAlerts();
+    renderConverter(); renderPrices(); renderHoldings(); renderAlertSummary(); renderAlertsFull(); renderRankings(); renderClock(); checkAlerts();
+    if(state.view === 'detail'){ renderDetailHeader(); renderDetailHoldings(); renderDetailAlerts(); }
     $('refresh-status').textContent='最后刷新：'+U.formatLocalTime(state.lastRefresh)+(state.auto?' · 每 60 秒自动刷新':' · 自动刷新已暂停');
+  }
+  function renderAll(){
+    renderConverter(); renderPrices(); renderHoldings(); renderAlertSummary(); renderAlertsFull(); renderRankings(); renderClock();
+    if(state.view === 'detail'){ renderDetailHeader(); renderDetailHoldings(); renderDetailAlerts(); }
   }
 
   function startAuto(){ stopAuto(); if(state.auto) state.timer=setInterval(refreshAll, CFG.refreshIntervalMs); }
   function stopAuto(){ if(state.timer){ clearInterval(state.timer); state.timer=null; } }
 
-  function init(){
+  function populateHoldingSymbols(){
+    var sel = $('holding-symbol'); if(!sel) return;
+    var groups = {};
+    state.catalog.forEach(function(e){
+      (groups[e.assetClass] = groups[e.assetClass] || []).push(e);
+    });
+    sel.innerHTML = CFG.categories.map(function(c){
+      var items = groups[c.id] || [];
+      if(!items.length) return '';
+      return '<optgroup label="'+esc(c.label)+'">' + items.map(function(e){
+        return '<option value="'+esc(e.symbol)+'">'+esc((e.nameZh || e.nameEn || e.symbol) + ' (' + e.code + ')')+'</option>';
+      }).join('') + '</optgroup>';
+    }).join('');
+  }
+
+  async function init(){
+    state.settings = loadSettings();
+    state.auto = !!state.settings.autoRefresh;
+    var okCatalog = await loadCatalog();
+    if(!okCatalog){
+      var w = $('price-categories');
+      if(w) w.innerHTML = '<p class="down small">产品目录加载失败（已用内置最小目录）。请检查网络后刷新。</p>';
+    }
     var cur=$('fx-from'), to=$('fx-to');
     CFG.currencies.forEach(function(c){ cur.add(new Option(c,c)); to.add(new Option(c,c)); });
     cur.value=CFG.defaultFrom; to.value=CFG.defaultTo;
     ['fx-amount','fx-from','fx-to'].forEach(function(id){ $(id).addEventListener('input', renderConverter); $(id).addEventListener('change', renderConverter); });
+    document.querySelectorAll('.quick-fx').forEach(function(b){
+      b.onclick = function(){ $('fx-to').value = b.getAttribute('data-to'); renderConverter(); };
+    });
     $('refresh-btn').onclick=refreshAll;
-    $('auto-toggle').onclick=function(){ state.auto=!state.auto; this.textContent=state.auto?'暂停自动刷新':'恢复自动刷新'; if(state.auto) startAuto(); else stopAuto(); refreshAll(); };
+    $('auto-toggle').onclick=function(){ state.auto=!state.auto; this.textContent=state.auto?'暂停自动刷新':'恢复自动刷新'; var s=getSettings(); s.autoRefresh=state.auto; saveSettings(); if(state.auto) startAuto(); else stopAuto(); refreshAll(); };
+    $('auto-toggle').textContent = state.auto ? '暂停自动刷新' : '恢复自动刷新';
     $('notify-btn').onclick=function(){ if('Notification' in window) Notification.requestPermission(); else alert('当前浏览器不支持通知'); };
-    var sym=$('chart-symbol');
-    CFG.tradingView.chartOptions.forEach(function(o){ sym.add(new Option(o.label,o.value)); });
-    sym.value=CFG.tradingView.chartDefault;
-    sym.onchange=function(){ CH.renderChart($('tv-chart'), sym.value); };
-    $('watch-add').onclick=function(){
-      var v=$('watch-symbol').value; if(!v) return;
-      var l=getList('watchlist',[]); if(l.indexOf(v)<0) l.push(v);
-      U.store.set(CFG.storageKeys.watchlist,l); renderWatchlist();
+    // 搜索 / 收藏 / 排序 / 添加
+    $('search-input').addEventListener('input', function(){ renderSearchResults(this.value); });
+    $('fav-only-btn').onclick=function(){
+      var s=getSettings(); s.favoritesOnly=!s.favoritesOnly; saveSettings();
+      this.textContent = s.favoritesOnly ? '★ 只看收藏（开）' : '★ 只看收藏';
+      this.setAttribute('aria-pressed', String(s.favoritesOnly));
+      renderPrices();
     };
+    if(getSettings().favoritesOnly){ $('fav-only-btn').textContent='★ 只看收藏（开）'; $('fav-only-btn').setAttribute('aria-pressed','true'); }
+    $('add-product-btn').onclick=function(){
+      $('search-input').focus();
+      renderSearchResults($('search-input').value || ' ');
+      var w=$('search-results');
+      if(w && !$('search-input').value) w.innerHTML='<p class="muted small">输入代码、名称或拼音搜索目录，如 600519、贵州茅台、gzmt、0700、AAPL、BTC。</p>';
+    };
+    var sortSel=$('sort-select');
+    sortSel.value=getSettings().productSort;
+    sortSel.onchange=function(){ var s=getSettings(); s.productSort=this.value; saveSettings(); renderPrices(); };
+    // 排行
+    $('rank-gainers').onclick=function(){ state.rankTab='gainers'; renderRankings(); };
+    $('rank-losers').onclick=function(){ state.rankTab='losers'; renderRankings(); };
+    $('rank-filter').onchange=function(){ state.rankFilter=this.value; renderRankings(); };
+    // 预警管理
+    $('alerts-manage-btn').onclick=function(){
+      var f=$('alerts-full');
+      f.hidden = !f.hidden;
+      this.textContent = f.hidden ? '管理全部预警' : '收起全部预警';
+      if(!f.hidden) renderAlertsFull();
+    };
+    // 持仓添加（首页）
+    populateHoldingSymbols();
     $('holding-add').onclick=function(){
       var sym2=$('holding-symbol').value, qty=parseFloat($('holding-qty').value), cost=parseFloat($('holding-cost').value);
       if(!sym2||Number.isNaN(qty)||Number.isNaN(cost)){ alert('请填写标的、数量与成本'); return; }
-      var l=getList('holdings',[]); l.push({id:Date.now(), symbol:sym2, qty:qty, cost:cost});
-      U.store.set(CFG.storageKeys.holdings,l); renderHoldings();
+      var l=getHoldings(); l.push({id:Date.now(), symbol:sym2, qty:qty, cost:cost});
+      saveHoldings(l); renderHoldings(); if(state.view === 'detail') renderDetailHoldings();
     };
-    $('alert-add').onclick=function(){
-      var sym3=$('alert-symbol').value, target=parseFloat($('alert-target').value), dir=$('alert-dir').value;
-      if(!sym3||Number.isNaN(target)){ alert('请填写标的与目标价'); return; }
-      var l=getList('alerts',[]); l.push({id:Date.now(), symbol:sym3, target:target, direction:dir, done:false});
-      U.store.set(CFG.storageKeys.alerts,l); renderAlerts();
+    // 详情页
+    $('detail-back').onclick=closeDetail;
+    $('detail-indicator').onchange=function(){ state.detailIndicator=this.value; renderDetailChart(); };
+    $('detail-fav').onclick=function(){
+      var l=getWatchlist();
+      var w=l.filter(function(x){ return x.symbol===state.detailSymbol; })[0];
+      if(w){ w.favorite=!w.favorite; } else { l.push({symbol:state.detailSymbol, category:categoryOf(state.detailSymbol), favorite:true, order:l.length}); }
+      saveWatchlist(l); renderDetailHeader(); renderPrices();
     };
-    // 数据备份：导出 JSON / CSV，导入 JSON / CSV（校验失败不覆盖原数据）
+    $('detail-watch').onclick=function(){
+      var l=getWatchlist();
+      if(!l.some(function(x){ return x.symbol===state.detailSymbol; })){
+        l.push({symbol:state.detailSymbol, category:categoryOf(state.detailSymbol), favorite:false, order:l.length});
+        saveWatchlist(l);
+      }
+      renderDetailHeader(); renderPrices();
+    };
+    $('detail-holding-add').onclick=function(){
+      var qty=parseFloat($('detail-holding-qty').value), cost=parseFloat($('detail-holding-cost').value);
+      if(Number.isNaN(qty)||Number.isNaN(cost)){ alert('请填写数量与成本'); return; }
+      var l=getHoldings(); l.push({id:Date.now(), symbol:state.detailSymbol, qty:qty, cost:cost});
+      saveHoldings(l); renderDetailHoldings(); renderHoldings();
+    };
+    $('detail-alert-add').onclick=function(){
+      var target=parseFloat($('detail-alert-target').value), dir=$('detail-alert-dir').value;
+      if(Number.isNaN(target)){ alert('请填写目标价'); return; }
+      var l=getAlerts(); l.push({id:Date.now(), symbol:state.detailSymbol, target:target, direction:dir, status:'active', done:false});
+      saveAlerts(l); renderDetailAlerts(); renderAlertSummary(); renderAlertsFull();
+    };
+    // 数据备份：导出 JSON / CSV，导入 JSON / CSV（合并去重，校验失败不覆盖原数据）
     $('export-json').onclick=function(){
       downloadBlob('gft-backup-'+dateStamp()+'.json', JSON.stringify(collectBackup(), null, 2), 'application/json');
-      setBackupStatus('已导出 JSON 备份 gft-backup-'+dateStamp()+'.json');
+      setBackupStatus('已导出 JSON 备份 gft-backup-'+dateStamp()+'.json（version 2）');
     };
     $('export-holdings-csv').onclick=function(){
-      downloadBlob('gft-holdings-'+dateStamp()+'.csv', FC.holdingsToCSV(getList('holdings',[])), 'text/csv');
+      downloadBlob('gft-holdings-'+dateStamp()+'.csv', FC.holdingsToCSV(getHoldings()), 'text/csv');
       setBackupStatus('已导出持仓 CSV');
     };
     $('export-watchlist-csv').onclick=function(){
-      downloadBlob('gft-watchlist-'+dateStamp()+'.csv', FC.watchlistToCSV(getList('watchlist',[])), 'text/csv');
+      downloadBlob('gft-watchlist-'+dateStamp()+'.csv', FC.watchlistToCSV(getWatchlist()), 'text/csv');
       setBackupStatus('已导出自选 CSV');
     };
     $('import-json').onchange=function(){
@@ -250,7 +813,7 @@
       readFileAsText(f).then(function(text){
         var r=FC.parseBackup(text);
         if(!r.ok){ setBackupStatus('导入失败（原数据未动）：'+r.errors.join('；'), true); return; }
-        applyBackup(r.data); setBackupStatus('JSON 备份已恢复：自选 '+r.data.watchlist.length+' 项，持仓 '+r.data.holdings.length+' 项，预警 '+r.data.alerts.length+' 项。');
+        applyMergedBackup(r.data, 'JSON 备份已恢复');
       }).catch(function(e){ setBackupStatus('导入失败（原数据未动）：'+e.message, true); });
       this.value='';
     };
@@ -259,7 +822,10 @@
       readFileAsText(f).then(function(text){
         var r=FC.holdingsFromCSV(text);
         if(!r.ok){ setBackupStatus('持仓 CSV 导入失败（原数据未动）：'+r.errors.join('；'), true); return; }
-        U.store.set(CFG.storageKeys.holdings, r.holdings); renderHoldings(); setBackupStatus('持仓 CSV 已恢复，共 '+r.holdings.length+' 项（已替换原持仓）。');
+        var cur={ watchlist:getWatchlist(), holdings:getHoldings(), alerts:getAlerts() };
+        var m=FC.mergeBackup(cur, { watchlist:[], holdings:r.holdings, alerts:[] });
+        saveHoldings(m.merged.holdings); renderHoldings(); if(state.view==='detail') renderDetailHoldings();
+        setBackupStatus('持仓 CSV 已导入 '+m.imported.holdings+' 项，跳过重复 '+m.skipped.holdings+' 项（合并去重，原数据保留）。');
       }).catch(function(e){ setBackupStatus('导入失败（原数据未动）：'+e.message, true); });
       this.value='';
     };
@@ -268,11 +834,13 @@
       readFileAsText(f).then(function(text){
         var r=FC.watchlistFromCSV(text);
         if(!r.ok){ setBackupStatus('自选 CSV 导入失败（原数据未动）：'+r.errors.join('；'), true); return; }
-        U.store.set(CFG.storageKeys.watchlist, r.watchlist); renderWatchlist(); setBackupStatus('自选 CSV 已恢复，共 '+r.watchlist.length+' 项（已替换原自选）。');
+        var cur={ watchlist:getWatchlist(), holdings:getHoldings(), alerts:getAlerts() };
+        var m=FC.mergeBackup(cur, { watchlist:r.watchlist, holdings:[], alerts:[] });
+        saveWatchlist(m.merged.watchlist); renderPrices();
+        setBackupStatus('自选 CSV 已导入 '+m.imported.watchlist+' 项，跳过重复 '+m.skipped.watchlist+' 项（合并去重，原数据保留）。');
       }).catch(function(e){ setBackupStatus('导入失败（原数据未动）：'+e.message, true); });
       this.value='';
     };
-    CH.renderTickerTape($('tv-tape')); CH.renderChart($('tv-chart'), CFG.tradingView.chartDefault); CH.renderOverview($('tv-overview'));
     renderClock(); setInterval(renderClock, 1000);
     startAuto(); refreshAll();
   }
