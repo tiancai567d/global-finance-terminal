@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Global Finance Terminal — 全球金融终端</title>
+<meta name="description" content="免费、免 Key 的全球金融终端：汇率换算、加密货币、黄金、TradingView 行情与图表、自选、持仓、预警、市场时钟。">
+<link rel="stylesheet" href="assets/shared/css/base.css">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header>
+  <div><h1>Global Finance Terminal</h1><div class="sub">全球金融终端 · 免费免 Key · 真实数据，失败显示不可用，绝不编造</div></div>
+  <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+    <button id="refresh-btn" class="btn">手动刷新</button>
+    <button id="auto-toggle" class="btn secondary">暂停自动刷新</button>
+    <button id="notify-btn" class="btn secondary">开启浏览器通知</button>
+  </div>
+  <div id="refresh-status" class="small muted" style="width:100%">尚未刷新</div>
+</header>
+
+<main>
+  <div id="alert-banner" class="small" hidden></div>
+
+  <section id="tv-tape" aria-label="行情滚动条"></section>
+
+  <section>
+    <h2>市场行情 · 首页优先</h2>
+    <div id="featured"><p class="muted">加载中…</p></div>
+    <p id="fx-source" class="small muted"></p>
+    <p id="crypto-source" class="small muted"></p>
+    <p id="metal-source" class="small muted"></p>
+  </section>
+
+  <section>
+    <h2>汇率换算</h2>
+    <div class="form">
+      <input id="fx-amount" type="number" min="0" step="any" value="100" aria-label="金额">
+      <select id="fx-from" aria-label="从"></select>
+      <span>→</span>
+      <select id="fx-to" aria-label="到"></select>
+    </div>
+    <div id="fx-result">加载汇率中…</div>
+    <p class="small muted">支持 USD / EUR / GBP / CNY / HKD / JPY / THB / AUD / CAD / SGD / KRW。汇率来自 Frankfurter (ECB)，备用 open.er-api.com。</p>
+  </section>
+
+  <section>
+    <h2>图表分析</h2>
+    <div class="form"><label for="chart-symbol">标的</label><select id="chart-symbol"></select></div>
+    <div id="tv-chart" style="margin-top:10px"><p class="muted">TradingView 图表加载中…</p></div>
+    <p class="small muted">K 线、周期切换、成交量、MA、RSI、MACD 均由 TradingView 自带功能提供。图表数据来源：TradingView。</p>
+    <h3>标的概览（标普 500 / 纳斯达克 / 美元指数 / 黄金 / 原油）</h3>
+    <div id="tv-overview"><p class="muted">加载中…</p></div>
+  </section>
+
+  <section>
+    <h2>自选列表</h2>
+    <div class="form">
+      <select id="watch-symbol">
+        <option value="bitcoin">BTC</option><option value="ethereum">ETH</option>
+        <option value="solana">SOL</option><option value="binancecoin">BNB</option>
+        <option value="ripple">XRP</option><option value="dogecoin">DOGE</option>
+        <option value="gold">黄金 XAU</option><option value="silver">白银 XAG</option>
+        <option value="fx-usd-cny">USD/CNY</option>
+      </select>
+      <button id="watch-add" class="btn">添加自选</button>
+    </div>
+    <div id="watchlist" style="margin-top:6px"></div>
+    <p class="small muted">自选保存在本机 localStorage。美股/指数类标的无免费直连价，自选价格以 TradingView widget 为准。</p>
+  </section>
+
+  <section>
+    <h2>资产换算 / 持仓</h2>
+    <div class="form">
+      <select id="holding-symbol">
+        <option value="bitcoin">BTC</option><option value="ethereum">ETH</option>
+        <option value="solana">SOL</option><option value="binancecoin">BNB</option>
+        <option value="ripple">XRP</option><option value="dogecoin">DOGE</option>
+        <option value="gold">黄金 XAU</option><option value="silver">白银 XAG</option>
+      </select>
+      <input id="holding-qty" type="number" min="0" step="any" placeholder="数量">
+      <input id="holding-cost" type="number" min="0" step="any" placeholder="成本价 (USD)">
+      <button id="holding-add" class="btn">添加持仓</button>
+    </div>
+    <div id="holdings" style="margin-top:6px"></div>
+    <p class="small muted">价格取自 CoinGecko / gold-api 真实接口；取不到时该持仓显示“价格不可用”，不估算。</p>
+  </section>
+
+  <section>
+    <h2>价格预警</h2>
+    <div class="form">
+      <select id="alert-symbol">
+        <option value="bitcoin">BTC</option><option value="ethereum">ETH</option>
+        <option value="solana">SOL</option><option value="binancecoin">BNB</option>
+        <option value="ripple">XRP</option><option value="dogecoin">DOGE</option>
+        <option value="gold">黄金 XAU</option><option value="silver">白银 XAG</option>
+      </select>
+      <select id="alert-dir"><option value="above">≥ 高于</option><option value="below">≤ 低于</option></select>
+      <input id="alert-target" type="number" min="0" step="any" placeholder="目标价 (USD)">
+      <button id="alert-add" class="btn">添加预警</button>
+    </div>
+    <div id="alerts" style="margin-top:6px"></div>
+    <p class="small muted">仅在页面打开时检查（每 60 秒刷新时）。关闭页面/浏览器后不监控，这是纯静态站点的限制；如需后台监控，需另加后端或定时任务。</p>
+  </section>
+
+  <section>
+    <h2>数据备份</h2>
+    <div class="form" style="flex-wrap:wrap">
+      <button id="export-json" class="btn">导出 JSON 备份</button>
+      <button id="export-holdings-csv" class="btn secondary">导出持仓 CSV</button>
+      <button id="export-watchlist-csv" class="btn secondary">导出自选 CSV</button>
+      <label class="btn secondary" for="import-json" style="cursor:pointer">导入 JSON 备份</label>
+      <input id="import-json" type="file" accept=".json,application/json" hidden>
+      <label class="btn secondary" for="import-holdings-csv" style="cursor:pointer">导入持仓 CSV</label>
+      <input id="import-holdings-csv" type="file" accept=".csv,text/csv" hidden>
+      <label class="btn secondary" for="import-watchlist-csv" style="cursor:pointer">导入自选 CSV</label>
+      <input id="import-watchlist-csv" type="file" accept=".csv,text/csv" hidden>
+    </div>
+    <p id="backup-status" class="small muted">备份包含自选、持仓、预警和设置（JSON，version 1）。导入时先校验，失败会明确报错且不覆盖原数据。CSV 表头：持仓 symbol,qty,cost；自选 symbol。备份格式见 shared/specs/finance-terminal-v1.md。</p>
+  </section>
+
+  <section>
+    <h2>市场排行</h2>
+    <div id="rankings"><p class="muted">加载中…</p></div>
+  </section>
+
+  <section>
+    <h2>全球市场时钟</h2>
+    <div id="market-clock"></div>
+  </section>
+</main>
+
+<footer>
+  <p>数据来源：汇率 Frankfurter (ECB) / open.er-api.com；加密货币 CoinGecko；贵金属 gold-api.com；股票/指数/原油 TradingView 免费 embed widget。每个数据块均标注来源与更新时间；接口失败时显示“不可用”，不使用模拟数据。</p>
+  <p>已知限制见 README.md。源码与部署说明：见本项目 README.md。</p>
+</footer>
+
+<script src="assets/shared/js/utils.js"></script>
+<script src="assets/shared/js/finance-core.js"></script>
+<script src="assets/js/config.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/charts.js"></script>
+<script src="assets/js/app.js"></script>
+</body>
+</html>

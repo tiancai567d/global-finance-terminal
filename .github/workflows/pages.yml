@@ -1,0 +1,39 @@
+# GitHub Pages — 静态部署 (零付费, 无构建命令)
+# 适用: 便携版静态项目 (如 global-finance-terminal 部署包, 已 vendor shared)
+# 触发: 推送到 main 分支; 只部署 deploy/ 目录内容
+# 注意: 先由 package-deploy.sh 生成自包含部署包并提交到 deploy/ (或由本 workflow 的打包步骤生成,
+# 本文件默认部署已提交的 deploy/ 目录, 不做任何构建, 不装依赖, 不花钱)
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: deploy
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
