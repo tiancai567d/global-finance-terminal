@@ -1,8 +1,14 @@
 # Global Finance Terminal — 全球金融终端（可独立部署便携版）
 
-纯静态、无后端、无付费 Key、无模拟数据的金融控制台。
+纯静态、无后端、无付费 Key、无模拟数据、不依赖 Muse 的金融控制台。
 同一套源码可在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 免费部署，
 手机与电脑均可访问。
+
+## 版本
+
+- v1（2026-11-24）：便携版初版。
+- v2（2026-11-24）：共享核心逻辑、导出/恢复、来源与过期标注、Binance 备用、
+  Git 版本、Muse 脱离测试。详见 CHECK.md 与 DETACHMENT-TEST.md。
 
 ## 目录结构
 
@@ -11,19 +17,25 @@ global-finance-terminal/
   index.html                 结构（只含结构与挂载点，不含业务数据）
   assets/
     css/style.css            深色金融终端样式，手机优先
-    js/config.js             所有币种 / 标的 / API 端点集中配置
+    js/config.js             所有币种 / 标的 / API 端点 / 过期规则集中配置
     js/api.js                数据接口层：每个来源一个函数，带超时与失败处理
-    js/app.js                业务逻辑：换算、自选、持仓、预警、排行、市场时钟
+    js/app.js                业务逻辑：行情 / 换算 / 自选 / 持仓 / 预警 / 排行 / 市场时钟 / 备份
     js/charts.js             TradingView widget 封装
+  tests/finance-core.test.js Node 单元测试（node tests/finance-core.test.js，33 组）
   README.md                  本文件
   CHECK.md                   本地自查记录
+  DETACHMENT-TEST.md         Muse 脱离测试（假设永久停用 Muse 的逐项实测与分级）
 ../shared/                   共享组件（见 ../shared/README.md）
   css/base.css
   js/utils.js
+  js/finance-core.js         共享金融核心逻辑（纯函数，浏览器与 Node 共用）
+  specs/finance-terminal-v1.md  Space 版与独立网站版共用的数据结构 / API / 标注规范
 ```
 
 前端 / 接口 / 业务逻辑已分离：改币种或 API 只改 `config.js`；
-换数据源只改 `api.js`；改界面只改 `index.html` / `style.css`。
+换数据源只改 `api.js`；改界面只改 `index.html` / `style.css`；
+换算、持仓、预警、备份等核心计算只在 `shared/js/finance-core.js` 里，
+Space 版与独立网站版共用同一份，不得另搞一套。
 
 ## 部署（四选一，约 5–10 分钟，均免费）
 
@@ -80,6 +92,30 @@ python3 -m http.server 8000
 - 平台一般自动签发免费 HTTPS 证书，无需另外购买。
 - 本项目不写死任何域名，换域名只需在平台改绑定，无需改代码。
 
+## 数据备份（导出 / 恢复）
+
+页面“数据备份”区：
+
+- 导出 JSON 备份：`gft-backup-YYYYMMDD.json`，含自选、持仓、预警和设置
+  （version 1，格式见 `../shared/specs/finance-terminal-v1.md`）。
+- 导出持仓 CSV：表头 `symbol,qty,cost`；导出自选 CSV：表头 `symbol`。
+- 导入 JSON / 持仓 CSV / 自选 CSV：先校验，失败会明确报错且**不覆盖原数据**；
+  成功后立即重渲染自选、持仓、预警。
+- 数据只存在本机浏览器 localStorage 与你导出的文件里，不依赖任何服务器或 Muse。
+
+## 来源 / 状态 / 过期标注规则
+
+每个行情块同时显示来源、更新时间、状态：
+
+| 数据 | 来源 | 状态 | 过期阈值 |
+|---|---|---|---|
+| 汇率 | Frankfurter / ECB（或备用 er-api） | 日更（非实时） | 36 小时 |
+| 加密货币 | CoinGecko（或备用 Binance） | 近实时 | 5 分钟 |
+| 黄金/白银 | gold-api.com | 近实时 | 10 分钟 |
+| 股票/指数/原油 | TradingView | 实时/延迟以 TradingView 为准 | 不适用 |
+
+过期数据显示“数据过期，请刷新”，不把过期价当现价；持仓估值过期时同样标注过期。
+
 ## 数据接口清单与限额
 
 | 数据 | 接口 | Key | 限额 / 说明 |
@@ -87,9 +123,13 @@ python3 -m http.server 8000
 | 汇率 | Frankfurter `api.frankfurter.dev/v1/latest`（ECB 汇率） | 免 Key | 免费公开接口；失败自动切备用 |
 | 汇率备用 | open.er-api.com `open.er-api.com/v6/latest/USD` | 免 Key | 免费公开接口 |
 | 加密货币价格/涨跌 | CoinGecko `api/v3/simple/price` | 免 Key | 免费版约 5–15 次/分钟；超限会显示不可用，刷新间隔已设 60 秒 |
-| 加密货币排行 | CoinGecko `api/v3/coins/markets` | 免 Key | 同上 |
-| 黄金/白银 | gold-api.com `api.gold-api.com/price/XAU`、`.../XAG` | 免 Key | 免费公开接口；限流/失败时显示不可用 |
+| 加密货币备用价格 | Binance `api/v3/ticker/price?symbol=BTCUSDT` 等（仅 BTC/ETH/SOL/BNB/XRP/DOGE） | 免 Key | 无 24h 涨跌，涨跌显示 `--`；2026-11-24 在本机网络下被地域限制拒绝，备用路径未实测通过，见 DETACHMENT-TEST.md |
+| 加密货币排行 | CoinGecko `api/v3/coins/markets` | 免 Key | 同上，无备用 |
+| 黄金/白银 | gold-api.com `api.gold-api.com/price/XAU`、`.../XAG` | 免 Key | 免费公开接口；限流/失败时显示不可用，无备用 |
 | 股票/指数/原油/美元指数 | TradingView 免费 embed widgets（Ticker Tape / Advanced Chart / Symbol Overview） | 免 Key | 由 TradingView 提供行情；需能访问 tradingview.com / s3.tradingview.com |
+
+所有接口超时 8 秒，HTTP 非 200 视为失败，失败返回不可用，绝不编造价格。
+每次成功返回均带本次请求时间（fetchedAt）与接口更新时间（sourceUpdatedAt）。
 
 ## 已知限制（诚实说明）
 
@@ -99,10 +139,25 @@ python3 -m http.server 8000
    CoinGecko / gold-api 能取到价的标的生效。
 3. **金价接口可能限流**：gold-api 失败时黄金/白银显示“不可用”+原因，不用模拟价代替。
 4. **CoinGecko 免费版有频率限制**：频繁手动刷新可能触发限流，页面会显示不可用，请等 1 分钟再试。
-5. **预警只在页面打开时生效**：关闭页面/浏览器后不监控；纯静态站点无法后台监控，
+5. **Binance 备用未实测通过**：2026-11-24 在本机网络下被地域限制拒绝
+   （`Service unavailable from a restricted location`）；用户浏览器所在地未必受同一限制，
+   但本次测试无法证明备用可用，见 DETACHMENT-TEST.md。
+6. **预警只在页面打开时生效**：关闭页面/浏览器后不监控；纯静态站点无法后台监控，
    如需后台监控需另加后端、定时任务或第三方监控服务。
-6. **市场时钟为粗算**：按常规交易时段与周一至周五判断，未计入午休、节假日与夏令时调整。
-7. **TradingView 依赖外网**：如无法访问 TradingView，图表与行情条会显示加载失败，汇率/加密货币功能不受影响。
+7. **市场时钟为粗算**：按常规交易时段与周一至周五判断，未计入午休、节假日与夏令时调整。
+8. **TradingView 依赖外网**：如无法访问 TradingView，图表与行情条会显示加载失败，汇率/加密货币功能不受影响。
+9. **线上部署未实测**：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages
+   任一平台真实部署过，推送与验证步骤见 `projects/README.md`。
+
+## Git 版本
+
+本地仓库 `~/workspace/projects`（分支 main），提交：
+
+- `v1: finance terminal portable`
+- `v2: shared finance-core, export/import, freshness, fallback`
+
+尚未推 GitHub（本机未登录 GitHub，无远程仓库），推送步骤见 `projects/README.md`。
+不增加付费 API，不产生服务器费用。
 
 ## 后续扩展：统一门户如何接入
 

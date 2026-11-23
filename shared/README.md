@@ -9,6 +9,8 @@ shared/
   README.md          本说明
   css/base.css       共享基础样式（深色主题变量、按钮、卡片、表单、响应式断点）
   js/utils.js        共享工具（数字/时间格式化、带超时 fetch、localStorage 封装）
+  js/finance-core.js 共享金融核心逻辑（纯函数：换算/持仓/预警/新鲜度/备份/CSV，无 DOM、无 fetch、无 localStorage；浏览器 window.FinanceCore，Node 可 require）
+  specs/finance-terminal-v1.md  Space 版与独立网站版共用的数据结构 / API / 标注规范
 ```
 
 ## 如何复用（两种方式，任选其一）

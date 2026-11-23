@@ -52,3 +52,55 @@
 - 浏览器通知（Notification API）与 localStorage 持久化：需在真实浏览器中操作确认。
 - CoinGecko 免费版频率限制：60 秒自动刷新已设为保守间隔，频繁手动刷新仍可能触发限流，
   届时页面显示“不可用”，属预期行为。
+
+---
+
+# v2 检查（2026-11-24）
+
+## 6. 共享核心与规范
+
+- `shared/js/finance-core.js`：纯函数，无 DOM / fetch / localStorage；
+  浏览器 `window.FinanceCore` 与 Node `require()` 双通道，`node --check` 通过。
+- `shared/specs/finance-terminal-v1.md`：JSON Schema、CSV 格式、API 规范、
+  标注规则、不依赖 Muse 清单已写入；核心逻辑以 finance-core.js + 本规范为准。
+- app.js 已改为调用 `FinanceCore.convertCurrency / calcHolding / checkAlert /
+  freshnessLabel / isStale / buildBackup / parseBackup / holdingsToCSV /
+  holdingsFromCSV / watchlistToCSV / watchlistFromCSV`；grep 确认 app.js
+  内已无重复的换算/持仓/预警手写计算。
+
+## 7. Node 单元测试（全部通过）
+
+`node tests/finance-core.test.js`：**33 组，通过 33，失败 0**。
+覆盖换算 5 组（含 USD→CNY 100→700、EUR→THB、未知货币/无效金额返回 null）、
+持仓 4 组（盈利/亏损/零成本/无价不估算）、预警 5 组、新鲜度 8 组、
+备份 JSON 往返 6 组、CSV 往返 5 组。
+
+## 8. 本地 HTTP 检查（v2，全部通过）
+
+`python3 -m http.server 8124` + curl，14 个文件全部 HTTP 200：
+`global-finance-terminal/`、index.html、assets/css/style.css、
+assets/js/config.js、api.js、app.js、charts.js、tests/finance-core.test.js、
+shared/js/finance-core.js、shared/js/utils.js、shared/css/base.css、
+shared/specs/finance-terminal-v1.md、README.md、CHECK.md。
+（注：测试服务器已停止，端口 8124 已释放。）
+
+## 9. 外部数据源实测（v2，2026-11-23T18:42:46Z）
+
+| 来源 | 结果 |
+|---|---|
+| Frankfurter | 通过，`date 2026-11-23`，USD/CNY 6.6647、EUR 0.91416、THB 34.045 |
+| CoinGecko BTC/ETH | 通过，BTC 61302 USD（+1.07%）、ETH 1736.98 USD（+1.37%） |
+| gold-api XAU | 通过，3648.30 USD |
+| er-api 备用 | HTTP 200 |
+| TradingView 图表脚本 | HTTP 200 |
+| Binance 备用 BTCUSDT | **失败：`Service unavailable from a restricted location`（本机出口网络受限），备用路径未实测通过** |
+
+以上价格仅为自查当时的实测快照，不作为页面默认值。
+
+## 10. v2 未在本地验证的项
+
+- 浏览器端：数据备份区的文件导入/导出点击操作、localStorage 持久化、
+  浏览器通知弹出、TradingView widget 渲染，均需真实浏览器确认。
+- 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过。
+- Binance 备用在用户浏览器所在地是否可用，待确认。
+- 详见 DETACHMENT-TEST.md（逐项分级：已实现 / 部分实现 / 无法实现）。

@@ -14,12 +14,26 @@ window.GFT_CONFIG = {
     fallback: 'https://open.er-api.com/v6/latest/USD'
   },
 
-  // 加密货币：CoinGecko 免费免 Key
+  // 加密货币：CoinGecko 免费免 Key；失败时用 Binance 公开价备用（仅下列 6 个币，无 24h 涨跌）
   crypto: {
     priceUrl: 'https://api.coingecko.com/api/v3/simple/price',
     marketsUrl: 'https://api.coingecko.com/api/v3/coins/markets',
     ids: ['bitcoin','ethereum','solana','binancecoin','ripple','dogecoin'],
-    vsCurrency: 'usd'
+    vsCurrency: 'usd',
+    fallbackBinance: {
+      baseUrl: 'https://api.binance.com/api/v3/ticker/price',
+      map: { bitcoin:'BTCUSDT', ethereum:'ETHUSDT', solana:'SOLUSDT', binancecoin:'BNBUSDT', ripple:'XRPUSDT', dogecoin:'DOGEUSDT' }
+    }
+  },
+
+  // 新鲜度 / 过期规则（与 shared/specs/finance-terminal-v1.md 第 4 条一致）
+  // fx：Frankfurter 为 ECB 日更汇率，非实时，36 小时过期；crypto：近实时，5 分钟过期；
+  // metal：近实时，10 分钟过期；tv：实时/延迟以 TradingView 为准
+  freshness: {
+    fx: { label:'日更', maxAgeMs: 36*60*60*1000 },
+    crypto: { label:'近实时', maxAgeMs: 5*60*1000 },
+    metal: { label:'近实时', maxAgeMs: 10*60*1000 },
+    tv: { label:'实时/延迟以 TradingView 为准', maxAgeMs: null }
   },
 
   // 贵金属：gold-api.com 免费免 Key；失败即显示不可用，绝不编造

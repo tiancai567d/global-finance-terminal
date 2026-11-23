@@ -104,6 +104,22 @@
   </section>
 
   <section>
+    <h2>数据备份</h2>
+    <div class="form" style="flex-wrap:wrap">
+      <button id="export-json" class="btn">导出 JSON 备份</button>
+      <button id="export-holdings-csv" class="btn secondary">导出持仓 CSV</button>
+      <button id="export-watchlist-csv" class="btn secondary">导出自选 CSV</button>
+      <label class="btn secondary" for="import-json" style="cursor:pointer">导入 JSON 备份</label>
+      <input id="import-json" type="file" accept=".json,application/json" hidden>
+      <label class="btn secondary" for="import-holdings-csv" style="cursor:pointer">导入持仓 CSV</label>
+      <input id="import-holdings-csv" type="file" accept=".csv,text/csv" hidden>
+      <label class="btn secondary" for="import-watchlist-csv" style="cursor:pointer">导入自选 CSV</label>
+      <input id="import-watchlist-csv" type="file" accept=".csv,text/csv" hidden>
+    </div>
+    <p id="backup-status" class="small muted">备份包含自选、持仓、预警和设置（JSON，version 1）。导入时先校验，失败会明确报错且不覆盖原数据。CSV 表头：持仓 symbol,qty,cost；自选 symbol。备份格式见 shared/specs/finance-terminal-v1.md。</p>
+  </section>
+
+  <section>
     <h2>市场排行</h2>
     <div id="rankings"><p class="muted">加载中…</p></div>
   </section>
@@ -120,6 +136,7 @@
 </footer>
 
 <script src="../shared/js/utils.js"></script>
+<script src="../shared/js/finance-core.js"></script>
 <script src="assets/js/config.js"></script>
 <script src="assets/js/api.js"></script>
 <script src="assets/js/charts.js"></script>
