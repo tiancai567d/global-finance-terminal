@@ -1,0 +1,25 @@
+# .gitignore — HQ 统一模板 (每个项目仓库根目录放一份)
+# 密钥与凭证: 绝不进 git
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa*
+config.json
+.free-llm/
+# Muse / Space 内部数据: 只在 Muse 内, 不进独立仓库
+app.db
+app.db-shm
+app.db-wal
+*.sqlite
+*.sqlite3
+# 依赖与构建产物
+node_modules/
+dist/
+build/
+.space-build/
+# 系统与编辑器
+.DS_Store
+*.log

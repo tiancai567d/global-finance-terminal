@@ -1,0 +1,107 @@
+== VM 替换模拟演练 2026-11-24 (Asia/Shanghai) ==
+--- 演练前状态 ---
+[2026-11-23 18:45:28 UTC] check: free-llm binary present: 1.0.2
+[2026-11-23 18:45:28 UTC] check: unit free-llm.service present
+[2026-11-23 18:45:28 UTC] check: unit free-llm-healthcheck.service present
+[2026-11-23 18:45:28 UTC] check: unit free-llm-healthcheck.timer present
+[2026-11-23 18:45:28 UTC] check: unit free-llm-watchdog.service present
+[2026-11-23 18:45:28 UTC] check: unit free-llm-watchdog.timer present
+[2026-11-23 18:45:28 UTC] check: free-llm.service active
+[2026-11-23 18:45:28 UTC] check: dashboard HTTP 200
+[2026-11-23 18:45:28 UTC] check: config OK
+[2026-11-23 18:45:28 UTC] check: HEALTHY
+--- 配置哈希 (只记哈希, 不记内容) ---
+3520f5c6587572f1283c0423f59448ec74cdb2b7bf37529c0099c15e93f2865b  /home/hatch/.free-llm/config.json
+--- 供应商结构 ---
+{
+  "providers": {
+    "google-ai-studio": {
+      "key_count": 1
+    },
+    "groq-cloud": {
+      "key_count": 1
+    },
+    "openrouter": {
+      "key_count": 1
+    }
+  },
+  "router_key_present": true
+}
+--- 破坏阶段 (模拟 VM 替换) ---
+停服务:
+service stopped
+移走二进制软链:
+lrwxrwxrwx 1 root root 51 Nov 23 18:29 /tmp/hq-drill/vm-sim/free-llm -> ../lib/node_modules/free-llm/router/bin/free-llm.js
+移走 5 个 systemd 单元:
+moved free-llm.service
+moved free-llm-healthcheck.service
+moved free-llm-healthcheck.timer
+moved free-llm-watchdog.service
+moved free-llm-watchdog.timer
+--- 确认损坏状态 ---
+[2026-11-23 18:46:55 UTC] check: free-llm binary MISSING
+[2026-11-23 18:46:55 UTC] check: unit free-llm.service MISSING
+[2026-11-23 18:46:55 UTC] check: unit free-llm-healthcheck.service MISSING
+[2026-11-23 18:46:55 UTC] check: unit free-llm-healthcheck.timer MISSING
+[2026-11-23 18:46:55 UTC] check: unit free-llm-watchdog.service MISSING
+[2026-11-23 18:46:55 UTC] check: unit free-llm-watchdog.timer MISSING
+[2026-11-23 18:46:55 UTC] check: free-llm.service NOT active
+[2026-11-23 18:46:55 UTC] check: dashboard NOT reachable
+[2026-11-23 18:46:55 UTC] check: config OK
+[2026-11-23 18:46:55 UTC] check: UNHEALTHY
+check exit=1
+损坏状态 Dashboard HTTP 000
+损坏状态 Dashboard 不可达 (符合预期)
+--- 恢复阶段 ---
+[2026-11-23 18:46:59 UTC] check: free-llm binary MISSING
+[2026-11-23 18:46:59 UTC] check: unit free-llm.service MISSING
+[2026-11-23 18:46:59 UTC] check: unit free-llm-healthcheck.service MISSING
+[2026-11-23 18:46:59 UTC] check: unit free-llm-healthcheck.timer MISSING
+[2026-11-23 18:46:59 UTC] check: unit free-llm-watchdog.service MISSING
+[2026-11-23 18:46:59 UTC] check: unit free-llm-watchdog.timer MISSING
+[2026-11-23 18:46:59 UTC] check: free-llm.service NOT active
+[2026-11-23 18:46:59 UTC] check: dashboard NOT reachable
+[2026-11-23 18:46:59 UTC] check: config OK
+[2026-11-23 18:46:59 UTC] restore: starting recovery
+[2026-11-23 18:46:59 UTC] restore: installing free-llm from GitHub
+[2026-11-23 18:47:18 UTC] restore: install OK, version 1.0.2
+[2026-11-23 18:47:19 UTC] restore: units written
+[2026-11-23 18:47:19 UTC] restore: watchdog timer enabled
+[2026-11-23 18:47:19 UTC] restore: radar timer enabled
+[2026-11-23 18:47:19 UTC] restore: panel timer enabled
+[2026-11-23 18:47:19 UTC] restore: dispatch-stats timer enabled
+[2026-11-23 18:47:20 UTC] restore: revival timer enabled
+[2026-11-23 18:47:20 UTC] restore: DONE, dashboard HTTP 200
+restore exit=0
+恢复耗时: 21 秒
+--- 恢复后验证 ---
+[2026-11-23 18:47:20 UTC] check: free-llm binary present: 1.0.2
+[2026-11-23 18:47:20 UTC] check: unit free-llm.service present
+[2026-11-23 18:47:20 UTC] check: unit free-llm-healthcheck.service present
+[2026-11-23 18:47:20 UTC] check: unit free-llm-healthcheck.timer present
+[2026-11-23 18:47:20 UTC] check: unit free-llm-watchdog.service present
+[2026-11-23 18:47:20 UTC] check: unit free-llm-watchdog.timer present
+[2026-11-23 18:47:20 UTC] check: free-llm.service active
+[2026-11-23 18:47:20 UTC] check: dashboard HTTP 200
+[2026-11-23 18:47:20 UTC] check: config OK
+[2026-11-23 18:47:20 UTC] check: HEALTHY
+check exit=0
+恢复后 Dashboard HTTP 200
+--- 配置哈希 (应与演练前一致) ---
+3520f5c6587572f1283c0423f59448ec74cdb2b7bf37529c0099c15e93f2865b  /home/hatch/.free-llm/config.json
+--- 供应商结构 ---
+{
+  "providers": {
+    "google-ai-studio": {
+      "key_count": 1
+    },
+    "groq-cloud": {
+      "key_count": 1
+    },
+    "openrouter": {
+      "key_count": 1
+    }
+  },
+  "router_key_present": true
+}
+1.0.2
