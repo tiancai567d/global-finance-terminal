@@ -40,7 +40,7 @@
         <button class="btn secondary quick-fx" data-to="HKD">HKD</button>
         <button class="btn secondary quick-fx" data-to="USD">USD</button>
       </div>
-      <p class="small muted">支持 USD / EUR / GBP / CNY / HKD / JPY / THB / AUD / CAD / SGD / KRW。汇率来自 Frankfurter (ECB)，备用 open.er-api.com。</p>
+      <p class="small muted">支持 USD / EUR / GBP / CNY / HKD / JPY / THB / AUD / CAD / SGD / KRW。汇率来自 Yahoo Finance（刷新后更新），备用 Frankfurter (ECB) / open.er-api.com（日更）。</p>
     </section>
 
     <section>
@@ -57,10 +57,10 @@
           <option value="name">名称</option>
           <option value="price">价格</option>
         </select>
-        <span class="small muted">分类可用 ↑ ↓ 调换顺序，点分类名展开/收起。</span>
+        <span class="small muted">纵向标签页：点分类标签展开/收起，下方下拉列表显示该分类的自选产品；分类可用 ↑ ↓ 调换顺序。</span>
       </div>
       <div id="search-results" style="margin-top:6px"></div>
-      <div id="price-categories" style="margin-top:6px"><p class="muted">加载产品目录中…</p></div>
+      <div id="price-categories" class="price-tabs" style="margin-top:6px"><p class="muted">加载产品目录中…</p></div>
       <p class="small muted">股票/指数行无直连数字价时显示“图表查看”，点进详情页看 TradingView 图表；取不到价显示“不可用”，过期显示“数据过期，请刷新”，不编造价格。来源与状态见各分类头与详情页。</p>
     </section>
 
@@ -182,7 +182,7 @@
 </main>
 
 <footer>
-  <p>数据来源：汇率 Frankfurter (ECB) / open.er-api.com；加密货币 CoinGecko；贵金属 gold-api.com；股票/指数/原油 TradingView 免费 embed widget。每个数据块均标注来源与更新时间；接口失败时显示“不可用”，不使用模拟数据。</p>
+  <p>数据来源：汇率 Yahoo Finance（刷新后更新，备用 Frankfurter (ECB) / open.er-api.com，日更）；加密货币 CoinGecko；贵金属 gold-api.com；股票/指数/原油 TradingView 免费 embed widget。每个数据块均标注来源与更新时间；接口失败时显示“不可用”，不使用模拟数据。</p>
   <p>已知限制见 README.md。源码与部署说明：见本项目 README.md。规范：shared/specs/finance-terminal-v2.md。</p>
 </footer>
 

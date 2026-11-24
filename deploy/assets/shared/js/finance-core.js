@@ -57,10 +57,17 @@
 
   var STALE_THRESHOLDS_MS = {
     fx: 36 * 60 * 60 * 1000,      // Frankfurter / ECB：日更，36 小时过期
+    intraday: 36 * 60 * 60 * 1000, // Yahoo Finance 日内价：刷新后更新，按源更新时间算，36 小时过期（周末容忍）
     crypto: 5 * 60 * 1000,        // CoinGecko / Binance：近实时，5 分钟过期
     metal: 10 * 60 * 1000,        // gold-api：近实时，10 分钟过期
     tv: null                      // TradingView：实时/延迟以 TradingView 为准
   };
+
+  // Yahoo Finance 日内汇率必须覆盖的核心货币对（USD 基准表缺一不可）。
+  // USDxxx=X 的价格即“1 美元兑 xxx”；EURUSD=X、GBPUSD=X、AUDUSD=X 的价格是
+  // “1 单位外币兑美元”，进 USD 基准表时取倒数。
+  var YAHOO_CORE_PAIRS = ['USD/CNY', 'USD/THB', 'USD/HKD', 'EUR/USD', 'GBP/USD', 'USD/JPY'];
+  var YAHOO_OPTIONAL_PAIRS = ['USD/SGD', 'AUD/USD', 'USD/CAD', 'USD/KRW'];
 
   function isFiniteNumber(v) {
     return typeof v === 'number' && Number.isFinite(v);
@@ -130,10 +137,15 @@
     return age > maxAgeMs;
   }
 
-  /* kind: 'fx' | 'crypto' | 'metal' | 'tv'。
-     返回：'日更' | '近实时' | '实时/延迟以 TradingView 为准' | '过期' | '未知' */
+  /* kind: 'fx' | 'intraday' | 'crypto' | 'metal' | 'tv'。
+     传入的应是源更新时间（sourceUpdatedAt），不是抓取时间：过期按源数据
+     本身的新旧算，日更价抓回来也不会因为“刚抓”就冒充新鲜。
+     返回：'日更' | '刷新后更新' | '近实时' | '实时/延迟以 TradingView 为准' | '过期' | '未知' */
   function freshnessLabel(kind, fetchedAt) {
     if (kind === 'tv') return '实时/延迟以 TradingView 为准';
+    if (kind === 'intraday') {
+      return isStale(fetchedAt, STALE_THRESHOLDS_MS.intraday) ? '过期' : '刷新后更新';
+    }
     if (kind === 'fx') {
       return isStale(fetchedAt, STALE_THRESHOLDS_MS.fx) ? '过期' : '日更';
     }
@@ -148,6 +160,81 @@
 
   function staleThresholdMs(kind) {
     return STALE_THRESHOLDS_MS[kind] === undefined ? null : STALE_THRESHOLDS_MS[kind];
+  }
+
+  /* 4.1 Yahoo Finance chart API 解析（纯函数，可测）。
+     输入：query1.finance.yahoo.com/v8/finance/chart/{PAIR}=X 的 JSON。
+     输出：{ price, time, prevClose }；价格或更新时间无效时返回 null
+     （该货币对视为失败，走备用链，不编造价格）。
+     price = meta.regularMarketPrice；time = regularMarketTime（unix 秒）；
+     prevClose = meta.chartPreviousClose（无则为 null，用于算当日涨跌）。 */
+  function parseYahooChart(json) {
+    if (!json || typeof json !== 'object') return null;
+    var chart = json.chart;
+    if (!chart || !Array.isArray(chart.result) || !chart.result.length) return null;
+    var meta = chart.result[0].meta;
+    if (!meta || typeof meta !== 'object') return null;
+    var price = toNumber(meta.regularMarketPrice);
+    if (price === null || price <= 0) return null;
+    var t = toNumber(meta.regularMarketTime);
+    if (t === null) return null;
+    var time = new Date(t * 1000);
+    if (Number.isNaN(time.getTime())) return null;
+    var prevClose = toNumber(meta.chartPreviousClose);
+    return { price: price, time: time, prevClose: prevClose };
+  }
+
+  /* 4.2 由 Yahoo 各货币对解析结果拼 USD 基准汇率表（纯函数，可测）。
+     输入：results，键为货币对（如 'USD/CNY'、'EUR/USD'），值为
+     parseYahooChart 的返回值或 null（该对失败）。
+     核心对（YAHOO_CORE_PAIRS）缺一不可：缺任何一个返回 null（整体走
+     Frankfurter 备用，不拿半张表冒充日内价）。
+     可选对缺失不影响成功，列入 missing，由调用方用 Frankfurter 补全。
+     返回：{ rates, sourceUpdatedAt, pairChanges, covered, missing }；
+     rates 以 USD 为基准（rates['USD'] 隐含为 1）；
+     pairChanges 为各货币对当日涨跌幅（%，无 prevClose 时为 null）；
+     sourceUpdatedAt 为各对更新时间的最大值。 */
+  function yahooRatesFromResults(results) {
+    if (!results || typeof results !== 'object') return null;
+    var rates = {};
+    var pairChanges = {};
+    var covered = [];
+    var missing = [];
+    var maxTime = null;
+    function usdRateFor(pair, parsed) {
+      // USDxxx=X：价格即 1 美元兑 xxx；EURUSD/GBPUSD/AUDUSD=X：价格是 1 外币兑美元，取倒数
+      if (pair.indexOf('USD/') === 0) return parsed.price;
+      var cur = pair.slice(0, 3);
+      if (cur === 'EUR' || cur === 'GBP' || cur === 'AUD') return 1 / parsed.price;
+      return null;
+    }
+    function currencyFor(pair) {
+      if (pair.indexOf('USD/') === 0) return pair.slice(4, 7);
+      return pair.slice(0, 3);
+    }
+    var allPairs = YAHOO_CORE_PAIRS.concat(YAHOO_OPTIONAL_PAIRS);
+    for (var i = 0; i < allPairs.length; i++) {
+      var pair = allPairs[i];
+      var parsed = results[pair];
+      if (!parsed || typeof parsed.price !== 'number' || !(parsed.time instanceof Date) || Number.isNaN(parsed.time.getTime())) {
+        if (YAHOO_CORE_PAIRS.indexOf(pair) >= 0) return null;
+        missing.push(pair);
+        continue;
+      }
+      var rate = usdRateFor(pair, parsed);
+      if (rate === null || !Number.isFinite(rate) || rate <= 0) {
+        if (YAHOO_CORE_PAIRS.indexOf(pair) >= 0) return null;
+        missing.push(pair);
+        continue;
+      }
+      rates[currencyFor(pair)] = rate;
+      pairChanges[pair] = (parsed.prevClose !== null && parsed.prevClose > 0)
+        ? ((parsed.price - parsed.prevClose) / parsed.prevClose) * 100 : null;
+      covered.push(pair);
+      if (maxTime === null || parsed.time.getTime() > maxTime.getTime()) maxTime = parsed.time;
+    }
+    if (maxTime === null) return null;
+    return { rates: rates, sourceUpdatedAt: maxTime, pairChanges: pairChanges, covered: covered, missing: missing };
   }
 
   /* 5. 备份：JSON 结构校验与构造（规范见 shared/specs/finance-terminal-v2.md）
@@ -530,6 +617,10 @@
     isStale: isStale,
     freshnessLabel: freshnessLabel,
     staleThresholdMs: staleThresholdMs,
+    YAHOO_CORE_PAIRS: YAHOO_CORE_PAIRS,
+    YAHOO_OPTIONAL_PAIRS: YAHOO_OPTIONAL_PAIRS,
+    parseYahooChart: parseYahooChart,
+    yahooRatesFromResults: yahooRatesFromResults,
     validateBackup: validateBackup,
     buildBackup: buildBackup,
     parseBackup: parseBackup,

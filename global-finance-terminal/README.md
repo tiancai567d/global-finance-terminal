@@ -42,9 +42,11 @@ global-finance-terminal/
 
 ## v3 用法（首页顺序）
 
-1. **① 金融产品兑换**（核心）：金额 + 货币对换算，来源 Frankfurter/ECB（日更）。
-2. **② 实时价格**（7 分类）：指数 / 外汇 / 美股 / 中国股票 / 香港股票 / 加密货币 /
-   贵金属。每分类独立展开/收起（↑ ↓ 调换分类顺序），产品按涨跌幅/名称/价格排序，
+1. **① 金融产品兑换**（核心）：金额 + 货币对换算，来源 Yahoo Finance（刷新后更新；
+   备用 Frankfurter/ECB / er-api，日更并如实标注“日更（备用）”）。
+2. **② 实时价格**（7 分类纵向标签页）：指数 / 外汇 / 美股 / 中国股票 / 香港股票 / 加密货币 /
+   贵金属。分类名纵向排成一列标签，点标签下方展开下拉列表显示该分类的自选产品；
+   再点收起。分类可用 ↑ ↓ 调换顺序，产品按涨跌幅/名称/价格排序，
    ★ 收藏置顶，“只看收藏”过滤。搜索框支持代码、中文名、拼音（A股，如 `gzmt`）、
    英文名（港股/美股），搜到后点详情或“＋自选”添加；删除即移出自选。
 3. **③ 排行榜**：涨幅榜/跌幅榜，默认 Top 10，7 分类筛选，每行只显示名称、价格、
@@ -142,7 +144,7 @@ python3 -m http.server 8000
 
 | 数据 | 来源 | 状态 | 过期阈值 |
 |---|---|---|---|
-| 汇率 | Frankfurter / ECB（或备用 er-api） | 日更（非实时） | 36 小时 |
+| 汇率 | Yahoo Finance（刷新后更新；备用 Frankfurter / er-api） | 刷新后更新 / 日更（备用） | 36 小时（按源更新时间算） |
 | 加密货币 | CoinGecko（或备用 Binance） | 近实时 | 5 分钟 |
 | 黄金/白银 | gold-api.com | 近实时 | 10 分钟 |
 | 股票/指数/原油 | TradingView | 实时/延迟以 TradingView 为准 | 不适用 |
@@ -153,8 +155,9 @@ python3 -m http.server 8000
 
 | 数据 | 接口 | Key | 限额 / 说明 |
 |---|---|---|---|
-| 汇率 | Frankfurter `api.frankfurter.dev/v1/latest`（ECB 汇率） | 免 Key | 免费公开接口；失败自动切备用 |
-| 汇率备用 | open.er-api.com `open.er-api.com/v6/latest/USD` | 免 Key | 免费公开接口 |
+| 汇率（主源） | Yahoo Finance chart API `query1.finance.yahoo.com/v8/finance/chart/{PAIR}=X` | 免 Key | 每次刷新重新请求，取 regularMarketPrice 与 regularMarketTime；核心货币对缺一不可，否则走备用 |
+| 汇率备用 | Frankfurter `api.frankfurter.dev/v1/latest`（ECB 汇率，日更） | 免 Key | Yahoo 失败时回落，状态标“日更（备用）”；也可为 Yahoo 补全未覆盖货币 |
+| 汇率备用 2 | open.er-api.com `open.er-api.com/v6/latest/USD` | 免 Key | Frankfurter 也失败时回落，状态标“日更（备用）” |
 | 加密货币价格/涨跌 | CoinGecko `api/v3/simple/price` | 免 Key | 免费版约 5–15 次/分钟；超限会显示不可用，刷新间隔已设 60 秒 |
 | 加密货币备用价格 | Binance `api/v3/ticker/price?symbol=BTCUSDT` 等（仅 BTC/ETH/SOL/BNB/XRP/DOGE） | 免 Key | 无 24h 涨跌，涨跌显示 `--`；2026-11-24 在本机网络下被地域限制拒绝，备用路径未实测通过，见 DETACHMENT-TEST.md |
 | 加密货币排行 | CoinGecko `api/v3/coins/markets` | 免 Key | 同上，无备用 |
@@ -166,7 +169,7 @@ python3 -m http.server 8000
 
 ## 已知限制（诚实说明）
 
-1. **未用 XE**：XE 没有免费公开 API，故汇率用 Frankfurter (ECB) + er-api 备用，未接入 XE。
+1. **未用 XE**：XE 没有免费公开 API，故汇率用 Yahoo Finance（刷新后更新）为主、Frankfurter (ECB) + er-api（日更）为备用，未接入 XE。Yahoo 在本机 Node 实网测试两次成功（USD/CNY 6.6548，源更新时间 2026-11-24 01:10 UTC），但同机 curl 曾返回 429，Yahoo 可能按客户端限流，浏览器端仍需 Tom 确认；Yahoo 不可用时自动回落到日更备用并如实标注。
 2. **美股/指数/中国股票/香港股票无免费免 Key 直连数字行情接口**：标普 500、纳斯达克、
    美元指数、原油及全部股票的价格与 K 线由 TradingView 免费 widget 展示；便携版列表行
    不显示这些标的的数字价格与涨跌幅（显示“图表查看”，点进详情页看图表），排行榜也只排
@@ -193,7 +196,8 @@ python3 -m http.server 8000
 
 - `v1: finance terminal portable`
 - `v2: shared finance-core, export/import, freshness, fallback`
-- `GFT v3: portable 7-category + detail page + search`（本版）
+- `GFT v3: portable 7-category + detail page + search`
+- `GFT v3.1: FX refresh-on-update + vertical tabs`（本版）
 
 尚未推 GitHub（本机未登录 GitHub，无远程仓库），推送步骤见 `projects/README.md`。
 不增加付费 API，不产生服务器费用。

@@ -145,5 +145,65 @@ eq('新增不同持仓可导入', third.imported.holdings, 1);
 eq('新增自选可导入', third.imported.watchlist, 1);
 eq('合并后持仓 2 条', third.merged.holdings.length, 2);
 
+// 10. v3.1：Yahoo chart 解析（纯函数）
+function yahooJson(price, time, prevClose) {
+  return { chart: { result: [{ meta: { regularMarketPrice: price, regularMarketTime: time, chartPreviousClose: prevClose, currency: 'CNY', symbol: 'USDCNY=X' } }], error: null } };
+}
+var y1 = FC.parseYahooChart(yahooJson(6.6647, 1764000000, 6.65));
+eq('Yahoo 解析价格', y1 && y1.price, 6.6647);
+eq('Yahoo 解析时间', y1 && y1.time.toISOString(), new Date(1764000000 * 1000).toISOString());
+eq('Yahoo 解析 prevClose', y1 && y1.prevClose, 6.65);
+eq('Yahoo 空结果 null', FC.parseYahooChart({ chart: { result: [], error: null } }), null);
+eq('Yahoo 无 meta null', FC.parseYahooChart({ chart: { result: [{}], error: null } }), null);
+eq('Yahoo 价格非数字 null', FC.parseYahooChart(yahooJson('bad', 1764000000, 6.65)), null);
+eq('Yahoo 无时间 null', FC.parseYahooChart({ chart: { result: [{ meta: { regularMarketPrice: 6.66, chartPreviousClose: 6.65 } }], error: null } }), null);
+eq('Yahoo 无 prevClose 可解析', (FC.parseYahooChart({ chart: { result: [{ meta: { regularMarketPrice: 6.66, regularMarketTime: 1764000000 } }], error: null } }) || {}).prevClose, null);
+
+// 11. v3.1：Yahoo 拼 USD 基准汇率表（纯函数）
+function yahooResults() {
+  var t = new Date(1764000000 * 1000);
+  return {
+    'USD/CNY': { price: 6.6647, time: t, prevClose: 6.65 },
+    'USD/THB': { price: 34.0, time: t, prevClose: null },
+    'USD/HKD': { price: 7.8, time: t, prevClose: 7.8 },
+    'EUR/USD': { price: 1.09, time: t, prevClose: 1.08 },
+    'GBP/USD': { price: 1.27, time: t, prevClose: 1.26 },
+    'USD/JPY': { price: 150.0, time: t, prevClose: 149.0 },
+    'USD/SGD': { price: 1.35, time: t, prevClose: null },
+    'AUD/USD': { price: 0.65, time: t, prevClose: null },
+    'USD/CAD': { price: 1.43, time: t, prevClose: null },
+    'USD/KRW': { price: 1400, time: t, prevClose: null }
+  };
+}
+var yr = FC.yahooRatesFromResults(yahooResults());
+eq('Yahoo 拼表 CNY', yr && yr.rates.CNY, 6.6647);
+eq('Yahoo 拼表 THB', yr && yr.rates.THB, 34.0);
+eq('Yahoo 拼表 EUR 取倒数', yr && Math.round(yr.rates.EUR * 10000) / 10000, Math.round((1 / 1.09) * 10000) / 10000);
+eq('Yahoo 拼表 GBP 取倒数', yr && Math.round(yr.rates.GBP * 10000) / 10000, Math.round((1 / 1.27) * 10000) / 10000);
+eq('Yahoo 拼表 JPY', yr && yr.rates.JPY, 150.0);
+eq('Yahoo 拼表 KRW', yr && yr.rates.KRW, 1400);
+eq('Yahoo 拼表 sourceUpdatedAt', yr && yr.sourceUpdatedAt.toISOString(), new Date(1764000000 * 1000).toISOString());
+eq('Yahoo 拼表 CNY 涨跌', yr && Math.round(yr.pairChanges['USD/CNY'] * 10000) / 10000, Math.round(((6.6647 - 6.65) / 6.65 * 100) * 10000) / 10000);
+eq('Yahoo 拼表无 prevClose 涨跌 null', yr && yr.pairChanges['USD/THB'], null);
+eq('Yahoo 拼表 covered 10 对', yr && yr.covered.length, 10);
+eq('Yahoo 拼表 missing 0 对', yr && yr.missing.length, 0);
+var yrMissingCore = yahooResults(); delete yrMissingCore['USD/CNY'];
+eq('Yahoo 缺核心对返回 null', FC.yahooRatesFromResults(yrMissingCore), null);
+var yrMissingOpt = yahooResults(); delete yrMissingOpt['USD/KRW'];
+var yr2 = FC.yahooRatesFromResults(yrMissingOpt);
+eq('Yahoo 缺可选对仍成功', yr2 !== null, true);
+eq('Yahoo 缺可选对 missing 含 KRW', yr2 && yr2.missing, ['USD/KRW']);
+eq('Yahoo 缺可选对 CNY 仍在', yr2 && yr2.rates.CNY, 6.6647);
+eq('Yahoo 空输入 null', FC.yahooRatesFromResults(null), null);
+
+// 12. v3.1：intraday 新鲜度（按源更新时间算，36 小时过期）
+eq('intraday 现在=刷新后更新', FC.freshnessLabel('intraday', new Date()), '刷新后更新');
+eq('intraday 1 小时前=刷新后更新', FC.freshnessLabel('intraday', new Date(Date.now() - 60 * 60 * 1000)), '刷新后更新');
+eq('intraday 40 小时前=过期', FC.freshnessLabel('intraday', new Date(Date.now() - 40 * 60 * 60 * 1000)), '过期');
+eq('intraday 周末容忍 30 小时前=刷新后更新', FC.freshnessLabel('intraday', new Date(Date.now() - 30 * 60 * 60 * 1000)), '刷新后更新');
+eq('intraday 无时间=过期', FC.freshnessLabel('intraday', null), '过期');
+eq('intraday 阈值 36 小时', FC.staleThresholdMs('intraday'), 36 * 60 * 60 * 1000);
+eq('fx 仍为日更', FC.freshnessLabel('fx', new Date()), '日更');
+
 console.log('\n共 ' + (pass + fail) + ' 组，通过 ' + pass + '，失败 ' + fail);
 process.exit(fail ? 1 : 0);

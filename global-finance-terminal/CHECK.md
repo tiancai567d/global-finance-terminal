@@ -184,3 +184,37 @@ docs/DESIGN-v3.md。（测试服务器已停止，端口 8125 已释放。）
 `bash personal-infrastructure-hq/scripts/package-deploy.sh global-finance-terminal /tmp/gft-v3-deploy`
 验证通过后，按 `.github/workflows/pages.yml` 约定把自包含包内容同步到 `deploy/`（不手工改 deploy/ 文件）。
 （打包结果见提交说明与 DETACHMENT-TEST.md v3 第 7 项。）
+
+## 18. v3.1 测试（全部通过）
+
+- `node --check`：全部 JS 通过（finance-core.js、api.js、app.js、config.js、charts.js、utils.js）。
+- `node tests/finance-core.test.js`：36 组全过。
+- `node tests/finance-core-v3.test.js`：**106 组全过**（原 75 组 + v3.1 新增 31 组：
+  Yahoo 解析 8 组、Yahoo 拼表 13 组、intraday 新鲜度 7 组等）。
+- `node tests/fx-fallback.test.js`：**25 组全过**（桩 fetch：Yahoo 全成功 / 部分成功
+  KRW 用 Frankfurter 补全 / Yahoo 全失败回落 Frankfurter / 三路全失败 ok:false）。
+- `LIVE_FX=1 node tests/fx-fallback.test.js`：**29 组全过**。实网两次均走 Yahoo 主源：
+  `kind=intraday source=Yahoo Finance CNY=6.6548 updatedAt=2026-11-24 01:10 UTC`
+  （两次更新时间分别为 01:10:48 与 01:10:57，刷新后确实更新）。注意：同机 curl 曾对
+  Yahoo 返回 429，Yahoo 可能按客户端限流，浏览器端仍需 Tom 确认。
+- 旧 `.cat` 类名已无残留（grep 确认）；纵向标签页为 `.price-tabs` / `.tab` /
+  `.tab-head` / `.tab-panel`，`aria-expanded` 随展开状态切换。
+
+## 19. 本地 HTTP 检查（v3.1，全部通过）
+
+`python3 -m http.server 8131` + curl，20 个文件全部 HTTP 200：`global-finance-terminal/`、
+index.html、assets/css/style.css、config.js、api.js、app.js、charts.js、
+assets/data/symbols.json、tests/finance-core.test.js、tests/finance-core-v3.test.js、
+tests/fx-fallback.test.js、shared/js/finance-core.js、shared/js/utils.js、
+shared/css/base.css、shared/data/symbols.json、shared/specs/finance-terminal-v2.md、
+README.md、CHECK.md、DETACHMENT-TEST.md。（测试服务器已停止，端口 8131 已释放。）
+
+## 20. v3.1 未在本地验证的项
+
+- 浏览器端：Yahoo 日内价在真实浏览器里的可用性（可能被限流/拦截）、纵向标签页
+  的点按展开/收起、搜索/收藏/排序在新版标签页下的操作、TradingView widget 渲染、
+  localStorage 持久化，均需真实浏览器确认（无浏览器实测环境）。
+- 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过；
+  deploy/ 由打包脚本生成并同步，见第 17 节。
+- Binance 备用在用户浏览器所在地是否可用，待确认。
+- 详见 DETACHMENT-TEST.md v3.1 重测（逐项分级：已实现 / 部分实现 / 无法实现）。

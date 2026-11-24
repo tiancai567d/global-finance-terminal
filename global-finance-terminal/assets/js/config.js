@@ -8,10 +8,21 @@ window.GFT_CONFIG = {
   defaultFrom: 'USD',
   defaultTo: 'CNY',
 
-  // 汇率：主 Frankfurter (ECB)，备用 open.er-api.com
+  // 汇率（v3.1）：主源 Yahoo Finance 日内价（每次刷新重新请求），
+  // 失败回落 Frankfurter (ECB)，再失败回落 open.er-api.com；后两者均为日更。
   fx: {
     primary: 'https://api.frankfurter.dev/v1/latest',
-    fallback: 'https://open.er-api.com/v6/latest/USD'
+    fallback: 'https://open.er-api.com/v6/latest/USD',
+    yahoo: {
+      baseUrl: 'https://query1.finance.yahoo.com/v8/finance/chart',
+      // 键为货币对，值为 Yahoo 代码。核心对缺一不可（见 finance-core YAHOO_CORE_PAIRS）
+      pairs: {
+        'USD/CNY': 'USDCNY=X', 'USD/THB': 'USDTHB=X', 'USD/HKD': 'USDHKD=X',
+        'USD/JPY': 'USDJPY=X', 'USD/SGD': 'USDSGD=X', 'USD/CAD': 'USDCAD=X',
+        'USD/KRW': 'USDKRW=X', 'EUR/USD': 'EURUSD=X', 'GBP/USD': 'GBPUSD=X',
+        'AUD/USD': 'AUDUSD=X'
+      }
+    }
   },
 
   // 加密货币：CoinGecko 免费免 Key；失败时用 Binance 公开价备用（仅下列 6 个币，无 24h 涨跌）
@@ -26,11 +37,13 @@ window.GFT_CONFIG = {
     }
   },
 
-  // 新鲜度 / 过期规则（与 shared/specs/finance-terminal-v1.md 第 4 条一致）
-  // fx：Frankfurter 为 ECB 日更汇率，非实时，36 小时过期；crypto：近实时，5 分钟过期；
+  // 新鲜度 / 过期规则（规范 v2 §8 + v3.1）
+  // intraday：Yahoo Finance 日内价，刷新后更新，按源更新时间算，36 小时过期（周末容忍）；
+  // fx：Frankfurter / er-api 为日更汇率，非实时，36 小时过期；crypto：近实时，5 分钟过期；
   // metal：近实时，10 分钟过期；tv：实时/延迟以 TradingView 为准
   freshness: {
     fx: { label:'日更', maxAgeMs: 36*60*60*1000 },
+    intraday: { label:'刷新后更新', maxAgeMs: 36*60*60*1000 },
     crypto: { label:'近实时', maxAgeMs: 5*60*1000 },
     metal: { label:'近实时', maxAgeMs: 10*60*1000 },
     tv: { label:'实时/延迟以 TradingView 为准', maxAgeMs: null }
@@ -113,7 +126,7 @@ window.GFT_CONFIG = {
   // v3：7 分类（规范 v2 §1）。原油在 index 分类下“商品”小节，不新增第 8 分类。
   categories: [
     { id:'index', label:'指数', defaultCollapsed:false, kind:'tv', source:'TradingView' },
-    { id:'fx', label:'外汇', defaultCollapsed:false, kind:'fx', source:'Frankfurter / ECB' },
+    { id:'fx', label:'外汇', defaultCollapsed:false, kind:'fx', source:'Yahoo Finance（刷新后更新）' },
     { id:'us-stock', label:'美股', defaultCollapsed:true, kind:'tv', source:'TradingView' },
     { id:'cn-stock', label:'中国股票', defaultCollapsed:true, kind:'tv', source:'TradingView' },
     { id:'hk-stock', label:'香港股票', defaultCollapsed:true, kind:'tv', source:'TradingView' },

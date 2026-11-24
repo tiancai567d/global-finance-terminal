@@ -211,3 +211,41 @@ JSON/CSV 文件中；部署只需静态文件托管，无后端、无数据库�
 
 每完成一个阶段，源码提交 Git（本地仓库 `~/workspace/projects`，分支 main；
 尚未推 GitHub）。不擅自增加付费 API，不产生服务器费用。
+
+## 10. v3.1 变更（2026-11-24，便携版先行；Space 版未同步，需另行对齐）
+
+### 10.1 汇率改为“刷新后更新”
+
+- 主源改为 **Yahoo Finance chart API**（`query1.finance.yahoo.com/v8/finance/chart/{PAIR}=X?range=1d&interval=1m`，免 Key）：
+  每次手动/自动刷新都重新请求，取 `meta.regularMarketPrice` 与 `regularMarketTime`。
+  覆盖货币对：USD/CNY、USD/THB、USD/HKD、USD/JPY、USD/SGD、USD/CAD、USD/KRW、
+  EUR/USD、GBP/USD、AUD/USD；其余货币仍用 Frankfurter 全表换算。
+- 回落链：Yahoo 失败（超时 8 秒、HTTP 非 200、返回为空、核心货币对未取全）
+  → Frankfurter 全表；Frankfurter 再失败 → er-api。回落时 kind 仍为 `'fx'`、
+  状态必须标 **“日更（备用）”**，来源标 Frankfurter / ECB 或 er-api，
+  **不把日更价伪装成刷新后更新**。
+- 核心对（`FinanceCore.YAHOO_CORE_PAIRS`）：USD/CNY、USD/THB、USD/HKD、EUR/USD、
+  GBP/USD、USD/JPY，缺一不可；可选对缺失时用 Frankfurter 补全并注明补全货币
+  （`filledFrom` / `filledCurrencies`），补不到的货币暂无汇率。
+- 新鲜度新增 kind `'intraday'`：状态“刷新后更新”，过期阈值 36 小时（周末容忍），
+  **按源更新时间（sourceUpdatedAt）算，不按抓取时间算**。`freshnessLabel('intraday', when)`：
+  未过期返回“刷新后更新”，过期返回“过期”。`getFxRates` 返回新增字段
+  `kind`（`'intraday'` | `'fx'`）、`fallback`（布尔）、`pairChanges`（各货币对当日涨跌幅，
+  由 `chartPreviousClose` 算出，无则为 null）、`filledFrom` / `filledCurrencies`。
+- 纯函数（可测）：`FinanceCore.parseYahooChart(json)`（解析失败返回 null）、
+  `FinanceCore.yahooRatesFromResults(results)`（拼 USD 基准表；核心对缺失返回 null）。
+  换算逻辑不变（仍调 `convertCurrency`），汇率表结构不变。
+- Yahoo 在本机验证情况：Node 实网测试两次成功（USD/CNY 6.6548，源更新时间
+  2026-11-24 01:10 UTC）；但同机 curl 曾返回 429，Yahoo 可能按客户端限流，
+  **浏览器端仍需 Tom 确认**。Yahoo 在浏览器不可用时自动走回落链，页面不受影响。
+
+### 10.2 实时价格改为纵向标签页
+
+- 7 个分类改成纵向标签页：分类名纵向排成一列全宽标签（手机优先）；点某个分类标签，
+  下方展开下拉列表，显示该分类下用户的自定义产品（自选列表里的产品）与价格、
+  涨跌幅、收藏星；再点一次收起。默认展开指数、外汇、加密货币、贵金属，三类股票
+  默认收起（与 v3 一致）。电脑上同样纵向排列（单列，不做左右分栏，避免两套布局）。
+- 列表内容不变：每行名称、价格、涨跌幅、★；取不到价显示“不可用”，过期显示
+  “数据过期”。搜索、只看收藏、添加/删除自选、分类排序、产品排序全部保留。
+- **不改数据结构、存储键名、备份格式；不改持仓、排行、预警、详情页逻辑。**
+  仅改展示结构：`.cat` → `.tab` / `.tab-head` / `.tab-panel`，新增 `.price-tabs` 容器样式。

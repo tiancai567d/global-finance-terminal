@@ -103,10 +103,14 @@
   }
 
   /* ---------- 价格解析（不编造：无直连价返回 available:false） ---------- */
+  // 过期按源更新时间（sourceUpdatedAt）算，不按抓取时间算：日更价抓回来
+  // 也不会因为“刚抓”就冒充新鲜。kind 取结果自带的 kind（如 'intraday'）。
   function isResultStale(kind, res){
     if(!res || !res.ok) return false;
-    var max = CFG.freshness && CFG.freshness[kind] ? CFG.freshness[kind].maxAgeMs : null;
-    return FC.isStale(res.fetchedAt, max);
+    var k = (res && res.kind) || kind;
+    var max = CFG.freshness && CFG.freshness[k] ? CFG.freshness[k].maxAgeMs : null;
+    var when = (res && res.sourceUpdatedAt) || (res && res.fetchedAt);
+    return FC.isStale(when, max);
   }
   function priceInfo(symbol){
     var s = FC.normalizeSymbol(symbol, 'portable');
@@ -128,14 +132,16 @@
         source:'gold-api.com', sourceUpdatedAt: m && m.ok ? m.sourceUpdatedAt : null, fetchedAt: m ? m.fetchedAt : null,
         stale: mStale, available: !!(m && m.ok && !mStale), error: mStale ? '数据过期，请刷新' : (m && !m.ok ? m.error : '') };
     }
-    // 外汇：用 Frankfurter 汇率交叉算价（无涨跌幅）
+    // 外汇：用汇率表交叉算价；Yahoo 日内源带当日涨跌（pairChanges），日更备用源无涨跌
     var pair = s;
     if(pair === 'fx-usd-cny') pair = 'USD/CNY';
     if(pair.indexOf('/') > 0 && state.fx && state.fx.ok){
       var parts = pair.split('/');
       var rate = FC.convertCurrency(1, parts[0], parts[1], state.fx.rates);
       var fStale = isResultStale('fx', state.fx);
-      return { symbol:s, kind:'fx', price: (rate === null || fStale) ? null : rate, change: null,
+      var pairChange = (state.fx.pairChanges && state.fx.pairChanges[pair] !== undefined) ? state.fx.pairChanges[pair] : null;
+      return { symbol:s, kind:'fx', fxKind: state.fx.kind || 'fx', fallback: !!state.fx.fallback,
+        price: (rate === null || fStale) ? null : rate, change: pairChange,
         source: state.fx.source, sourceUpdatedAt: state.fx.sourceUpdatedAt, fetchedAt: state.fx.fetchedAt,
         stale: fStale, available: rate !== null && !fStale, error: fStale ? '数据过期，请刷新' : (rate === null ? '该货币对暂无汇率' : '') };
     }
@@ -150,7 +156,10 @@
   function freshnessText(info){
     if(!info) return '';
     if(info.stale) return '过期';
-    if(info.kind === 'fx') return '日更';
+    if(info.kind === 'fx'){
+      if(info.fxKind === 'intraday') return '刷新后更新';
+      return info.fallback ? '日更（备用）' : '日更';
+    }
     if(info.kind === 'crypto' || info.kind === 'metal') return '近实时';
     if(info.kind === 'index' || info.kind === 'us-stock' || info.kind === 'cn-stock' || info.kind === 'hk-stock') return '实时/延迟以 TradingView 为准';
     return '';
@@ -165,7 +174,11 @@
     if(isResultStale('fx', state.fx)){ out.textContent='汇率数据过期，请刷新'; return; }
     var rate = FC.convertCurrency(1, from, to, state.fx.rates);
     if(rate==null){ out.textContent='该货币对暂无汇率'; return; }
-    out.innerHTML = U.formatNumber(amt,2)+' '+esc(from)+' = <strong>'+U.formatNumber(amt*rate,2)+' '+esc(to)+'</strong><br><span class="small muted">1 '+esc(from)+' = '+U.formatNumber(rate,4)+' '+esc(to)+' · 来源：'+esc(state.fx.source)+' · 状态：'+esc(FC.freshnessLabel('fx', state.fx.fetchedAt))+'</span>';
+    var fxLabel = FC.freshnessLabel(state.fx.kind || 'fx', state.fx.sourceUpdatedAt);
+    if(state.fx.fallback && state.fx.kind === 'fx') fxLabel = '日更（备用）';
+    var filledNote = (state.fx.filledCurrencies && state.fx.filledCurrencies.length)
+      ? ' · ' + state.fx.filledCurrencies.join('、') + '用 ' + state.fx.filledFrom + ' 补全' : '';
+    out.innerHTML = U.formatNumber(amt,2)+' '+esc(from)+' = <strong>'+U.formatNumber(amt*rate,2)+' '+esc(to)+'</strong><br><span class="small muted">1 '+esc(from)+' = '+U.formatNumber(rate,4)+' '+esc(to)+' · 来源：'+esc(state.fx.source)+' · 状态：'+esc(fxLabel)+' · 更新：'+esc(U.formatLocalTime(state.fx.sourceUpdatedAt))+esc(filledNote)+'</span>';
   }
 
   /* ---------- 实时价格 7 分类 ---------- */
@@ -214,18 +227,27 @@
         body += groupRows[g].map(rowHtml).join('');
       });
       if(!rows.length) body = '<p class="muted small">' + (favOnly ? '本分类暂无收藏。' : '本分类暂无自选，点上方搜索添加产品。') + '</p>';
-      html += '<div class="cat" data-cat="'+esc(catId)+'">'
-        + '<div class="cat-head">'
-        + '<button class="btn secondary cat-toggle" data-cat="'+esc(catId)+'">'+(collapsed ? '▶' : '▼')+' '+esc(cat.label)+' ('+items.length+')</button>'
-        + '<span class="small muted">来源：'+esc(cat.source)+'</span>'
-        + '<span class="cat-move"><button class="btn secondary" data-move="-1" data-cat="'+esc(catId)+'" '+(idx===0?'disabled':'')+'>↑</button>'
+      // v3.1 纵向标签页：分类名纵向排成一列标签；点标签，下方展开下拉列表
+      // （该分类的自选产品与价格）；再点收起。外汇分类的来源/状态取实时汇率结果。
+      var tabSource = cat.source, tabState = '';
+      if(catId === 'fx' && state.fx && state.fx.ok){
+        tabSource = state.fx.source;
+        var fxLbl = FC.freshnessLabel(state.fx.kind || 'fx', state.fx.sourceUpdatedAt);
+        if(state.fx.fallback && state.fx.kind === 'fx') fxLbl = '日更（备用）';
+        tabState = ' · ' + fxLbl;
+      }
+      html += '<div class="tab' + (collapsed ? '' : ' active') + '" data-cat="'+esc(catId)+'">'
+        + '<div class="tab-head">'
+        + '<button class="btn secondary tab-toggle" data-cat="'+esc(catId)+'" aria-expanded="'+(collapsed ? 'false' : 'true')+'">'+(collapsed ? '▶' : '▼')+' '+esc(cat.label)+' ('+items.length+')</button>'
+        + '<span class="small muted">来源：'+esc(tabSource)+esc(tabState)+'</span>'
+        + '<span class="tab-move"><button class="btn secondary" data-move="-1" data-cat="'+esc(catId)+'" '+(idx===0?'disabled':'')+'>↑</button>'
         + '<button class="btn secondary" data-move="1" data-cat="'+esc(catId)+'" '+(idx===order.length-1?'disabled':'')+'>↓</button></span>'
         + '</div>'
-        + (collapsed ? '' : '<div class="cat-body">'+body+'</div>')
+        + (collapsed ? '' : '<div class="tab-panel">'+body+'</div>')
         + '</div>';
     });
     wrap.innerHTML = html || '<p class="muted">自选为空。</p>';
-    wrap.querySelectorAll('.cat-toggle').forEach(function(b){
+    wrap.querySelectorAll('.tab-toggle').forEach(function(b){
       b.onclick = function(){
         var s = getSettings(), id = b.getAttribute('data-cat');
         var i = s.collapsedCategories.indexOf(id);

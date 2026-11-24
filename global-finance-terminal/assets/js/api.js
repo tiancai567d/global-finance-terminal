@@ -4,34 +4,97 @@
   'use strict';
   var CFG = window.GFT_CONFIG;
   var U = window.SharedUtils;
+  var FC = window.FinanceCore;
   var TIMEOUT = CFG.fetchTimeoutMs || 8000;
 
-  // 汇率：Frankfurter 主，er-api 备用。返回 { ok, source, fetchedAt, sourceUpdatedAt, updatedAt, base, rates }
-  // fetchedAt = 本次请求时间；sourceUpdatedAt = 接口给出的更新时间
+  // 汇率（v3.1）：Yahoo Finance 日内价为主源（每次刷新重新请求，成功时
+  // 状态为“刷新后更新”）；Yahoo 失败回落 Frankfurter（日更），再失败回落
+  // er-api（日更）。回落时 kind 仍为 'fx'、状态标“日更（备用）”，绝不把
+  // 日更价伪装成刷新后更新。返回 { ok, kind, source, fallback, fetchedAt,
+  // sourceUpdatedAt, updatedAt, base, rates, pairChanges, filledFrom, filledCurrencies }
+  // kind: 'intraday'（Yahoo 成功）| 'fx'（日更备用）；fetchedAt = 本次请求时间；
+  // sourceUpdatedAt = 接口给出的更新时间（Yahoo 为 regularMarketTime 最大值）。
+  function rebaseRates(rates, base){
+    if(base === 'USD' || !rates) return rates;
+    if(!rates[base]) throw new Error('无 '+base+' 汇率');
+    var b = rates[base], out = {};
+    Object.keys(rates).forEach(function(k){ out[k]=rates[k]/b; });
+    return out;
+  }
+
+  // Yahoo 日内价：并行取全部货币对，单个失败不影响其他对；核心对缺一不可
+  // （由 FinanceCore.yahooRatesFromResults 判定），缺则整体返回 null 走备用。
+  async function getYahooFxRates(){
+    var yahoo = (CFG.fx && CFG.fx.yahoo) || {};
+    var pairs = yahoo.pairs || {};
+    var baseUrl = yahoo.baseUrl || 'https://query1.finance.yahoo.com/v8/finance/chart';
+    var keys = Object.keys(pairs);
+    if(!keys.length) return null;
+    var results = {};
+    await Promise.all(keys.map(function(pair){
+      var url = baseUrl + '/' + encodeURIComponent(pairs[pair]) + '?range=1d&interval=1m';
+      return U.fetchJSON(url, TIMEOUT).then(function(j){
+        results[pair] = FC.parseYahooChart(j);
+      }).catch(function(){ results[pair] = null; });
+    }));
+    return FC.yahooRatesFromResults(results);
+  }
+
+  // Frankfurter 全表（取 USD 基准，失败抛错由调用方接住）
+  async function fetchFrankfurterRates(){
+    var j = await U.fetchJSON(CFG.fx.primary + '?base=USD', TIMEOUT);
+    if(!j || !j.rates) throw new Error('Frankfurter 返回为空');
+    return { rates:j.rates, sourceUpdatedAt:j.date ? new Date(j.date+'T00:00:00') : new Date() };
+  }
+
   async function getFxRates(base){
     base = base || 'USD';
+    var yahooErr = null, frankErr = null;
+    // 1) Yahoo 日内主源
     try{
-      var j = await U.fetchJSON(CFG.fx.primary + '?base=' + encodeURIComponent(base), TIMEOUT);
-      if(!j || !j.rates) throw new Error('Frankfurter 返回为空');
-      var now1 = new Date();
-      return { ok:true, source:'Frankfurter / ECB', fetchedAt:now1, sourceUpdatedAt:j.date ? new Date(j.date+'T00:00:00') : now1, updatedAt:j.date ? new Date(j.date+'T00:00:00') : now1, base:j.base||base, rates:j.rates };
-    }catch(e1){
-      try{
-        var f = await U.fetchJSON(CFG.fx.fallback, TIMEOUT);
-        if(!f || f.result!=='success' || !f.rates) throw new Error('备用汇率接口返回为空');
-        // 备用接口基准固定 USD；如需其他基准，按 USD 交叉换算
-        var rates = f.rates;
-        if(base!=='USD'){
-          if(!rates[base]) throw new Error('备用接口无 '+base+' 汇率');
-          var b = rates[base], out = {};
-          Object.keys(rates).forEach(function(k){ out[k]=rates[k]/b; });
-          rates = out;
+      var y = await getYahooFxRates();
+      if(y){
+        var rates = {};
+        Object.keys(y.rates).forEach(function(k){ rates[k] = y.rates[k]; });
+        var filledCurrencies = [];
+        // 其余货币（目录内但 Yahoo 未覆盖的）用 Frankfurter 全表补全；补不到就空缺
+        var needFill = (CFG.currencies || []).filter(function(c){ return c !== 'USD' && rates[c] === undefined; });
+        if(needFill.length){
+          try{
+            var fill = await fetchFrankfurterRates();
+            needFill.forEach(function(c){
+              if(fill.rates[c] !== undefined){ rates[c] = fill.rates[c]; filledCurrencies.push(c); }
+            });
+          }catch(eFill){ /* 补全失败：其余货币暂无汇率，不影响 Yahoo 主源成功 */ }
         }
-        var now2 = new Date();
-        return { ok:true, source:'open.er-api.com (备用)', fetchedAt:now2, sourceUpdatedAt:f.time_last_update_utc ? new Date(f.time_last_update_utc) : now2, updatedAt:f.time_last_update_utc ? new Date(f.time_last_update_utc) : now2, base:base, rates:rates };
-      }catch(e2){
-        return { ok:false, error:'汇率接口不可用：'+e1.message+'；备用：'+e2.message };
+        try{ rates = rebaseRates(rates, base); }catch(eRb){ throw new Error('Yahoo 汇率缺少基准货币 '+base); }
+        var nowY = new Date();
+        return { ok:true, kind:'intraday', source:'Yahoo Finance', fallback:false, fetchedAt:nowY,
+          sourceUpdatedAt:y.sourceUpdatedAt, updatedAt:y.sourceUpdatedAt, base:base, rates:rates,
+          pairChanges:y.pairChanges, filledFrom: filledCurrencies.length ? 'Frankfurter / ECB' : null,
+          filledCurrencies: filledCurrencies };
       }
+      yahooErr = new Error('Yahoo 日内价核心货币对未取全');
+    }catch(eY){ yahooErr = eY; }
+    // 2) Frankfurter 全表（日更备用）
+    try{
+      var fr = await fetchFrankfurterRates();
+      var now1 = new Date();
+      return { ok:true, kind:'fx', source:'Frankfurter / ECB', fallback:true, fetchedAt:now1,
+        sourceUpdatedAt:fr.sourceUpdatedAt, updatedAt:fr.sourceUpdatedAt, base:base,
+        rates:rebaseRates(fr.rates, base), pairChanges:{}, filledFrom:null, filledCurrencies:[] };
+    }catch(e1){ frankErr = e1; }
+    // 3) er-api（日更备用）
+    try{
+      var f = await U.fetchJSON(CFG.fx.fallback, TIMEOUT);
+      if(!f || f.result!=='success' || !f.rates) throw new Error('备用汇率接口返回为空');
+      var now2 = new Date();
+      return { ok:true, kind:'fx', source:'open.er-api.com (备用)', fallback:true, fetchedAt:now2,
+        sourceUpdatedAt:f.time_last_update_utc ? new Date(f.time_last_update_utc) : now2,
+        updatedAt:f.time_last_update_utc ? new Date(f.time_last_update_utc) : now2, base:base,
+        rates:rebaseRates(f.rates, base), pairChanges:{}, filledFrom:null, filledCurrencies:[] };
+    }catch(e2){
+      return { ok:false, error:'汇率接口不可用：Yahoo：'+(yahooErr ? yahooErr.message : '未取全')+'；Frankfurter：'+(frankErr ? frankErr.message : '未知')+'；备用：'+e2.message };
     }
   }
 
