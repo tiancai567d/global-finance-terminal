@@ -4,7 +4,7 @@ window.GFT_CONFIG = {
   refreshIntervalMs: 60000,
   fetchTimeoutMs: 8000,
 
-  currencies: ['USD','EUR','GBP','CNY','HKD','JPY','THB','AUD','CAD','SGD','KRW'],
+  currencies: ['USD','EUR','GBP','CNY','HKD','JPY','THB','AUD','CAD','SGD','KRW','MYR','IDR','PHP','INR'],
   defaultFrom: 'USD',
   defaultTo: 'CNY',
 
@@ -20,21 +20,46 @@ window.GFT_CONFIG = {
         'USD/CNY': 'USDCNY=X', 'USD/THB': 'USDTHB=X', 'USD/HKD': 'USDHKD=X',
         'USD/JPY': 'USDJPY=X', 'USD/SGD': 'USDSGD=X', 'USD/CAD': 'USDCAD=X',
         'USD/KRW': 'USDKRW=X', 'EUR/USD': 'EURUSD=X', 'GBP/USD': 'GBPUSD=X',
-        'AUD/USD': 'AUDUSD=X'
+        'AUD/USD': 'AUDUSD=X',
+        'USD/MYR': 'USDMYR=X', 'USD/IDR': 'USDIDR=X', 'USD/PHP': 'USDPHP=X',
+        'USD/INR': 'USDINR=X'
       }
     }
   },
 
-  // 加密货币：CoinGecko 免费免 Key；失败时用 Binance 公开价备用（仅下列 6 个币，无 24h 涨跌）
+  // 加密货币：CoinGecko 免费免 Key；失败时用 Binance 公开价备用（仅下列 12 个币，无 24h 涨跌）
   crypto: {
     priceUrl: 'https://api.coingecko.com/api/v3/simple/price',
     marketsUrl: 'https://api.coingecko.com/api/v3/coins/markets',
-    ids: ['bitcoin','ethereum','solana','binancecoin','ripple','dogecoin'],
+    ids: ['bitcoin','ethereum','solana','binancecoin','ripple','dogecoin',
+      'cardano','chainlink','avalanche','polkadot','litecoin','tron'],
     vsCurrency: 'usd',
     fallbackBinance: {
       baseUrl: 'https://api.binance.com/api/v3/ticker/price',
-      map: { bitcoin:'BTCUSDT', ethereum:'ETHUSDT', solana:'SOLUSDT', binancecoin:'BNBUSDT', ripple:'XRPUSDT', dogecoin:'DOGEUSDT' }
+      map: { bitcoin:'BTCUSDT', ethereum:'ETHUSDT', solana:'SOLUSDT', binancecoin:'BNBUSDT', ripple:'XRPUSDT', dogecoin:'DOGEUSDT',
+        cardano:'ADAUSDT', chainlink:'LINKUSDT', avalanche:'AVAXUSDT', polkadot:'DOTUSDT', litecoin:'LTCUSDT', tron:'TRXUSDT' }
     }
+  },
+
+  // 排行榜 Yahoo 日内价源（v3.4）：指数与精选股票用 Yahoo chart 取现价与上一收盘价
+  // 算涨跌幅。A50 与恒生科技无可靠 Yahoo 代码，不进榜、不编造。股票代码即 Yahoo 代码
+  // （美股/港股/沪深代码原样）；指数需映射。每次刷新最多取 5 分钟缓存一次。
+  yahooQuotes: {
+    cacheMs: 5*60*1000,
+    concurrency: 6,
+    // 目录 symbol → Yahoo 代码（仅实测通过的；A50/HSTECH 无可靠代码，未列入）
+    indexTickers: {
+      'SPX':'^GSPC', 'NDX':'^NDX', 'DJI':'^DJI', 'DXY':'DX-Y.NYB', 'HSI':'^HSI',
+      'SSE':'000001.SS', 'SZI':'399001.SZ', 'GEM':'399006.SZ', 'N225':'^N225',
+      'FTSE':'^FTSE', 'DAX':'^GDAXI', 'CAC':'^FCHI', 'HSCEI':'^HSCE',
+      'CSI300':'000300.SS', 'VIX':'^VIX', 'USOIL':'CL=F', 'UKOIL':'BZ=F'
+    },
+    // 精选股票（每类 12 只，流动性最好的一批；Yahoo 代码即目录 symbol）
+    rankStocks: [
+      'AAPL','MSFT','NVDA','TSLA','AMZN','GOOGL','META','AMD','PLTR','COIN','NFLX','BABA',
+      '600519.SS','300750.SZ','002594.SZ','000858.SZ','600036.SS','601318.SS','000333.SZ','300059.SZ','000001.SZ','601899.SS','600276.SS','002415.SZ',
+      '0700.HK','9988.HK','3690.HK','1810.HK','9618.HK','1299.HK','0388.HK','1211.HK','2318.HK','0941.HK','0005.HK','2015.HK'
+    ]
   },
 
   // 新鲜度 / 过期规则（规范 v2 §8 + v3.1）

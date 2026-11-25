@@ -31,6 +31,8 @@
   var SYMBOL_MAP_PORTABLE_TO_SPACE = {
     'bitcoin': 'BTC-USD', 'ethereum': 'ETH-USD', 'solana': 'SOLUSD',
     'binancecoin': 'BNB-USD', 'ripple': 'XRP-USD', 'dogecoin': 'DOGE-USD',
+    'cardano': 'ADA-USD', 'chainlink': 'LINK-USD', 'avalanche': 'AVAX-USD',
+    'polkadot': 'DOT-USD', 'litecoin': 'LTC-USD', 'tron': 'TRX-USD',
     'gold': 'XAUUSD', 'silver': 'XAGUSD',
     'fx-usd-cny': 'USDCNY', 'USD/CNY': 'USDCNY', 'USD/THB': 'USDTHB', 'USD/HKD': 'USDHKD'
   };
@@ -51,6 +53,8 @@
   var V1_WATCHLIST_CATEGORY = {
     'bitcoin': 'crypto', 'ethereum': 'crypto', 'solana': 'crypto',
     'binancecoin': 'crypto', 'ripple': 'crypto', 'dogecoin': 'crypto',
+    'cardano': 'crypto', 'chainlink': 'crypto', 'avalanche': 'crypto',
+    'polkadot': 'crypto', 'litecoin': 'crypto', 'tron': 'crypto',
     'gold': 'metal', 'silver': 'metal', 'fx-usd-cny': 'fx',
     'USD/CNY': 'fx', 'USD/THB': 'fx', 'USD/HKD': 'fx'
   };
@@ -67,7 +71,8 @@
   // USDxxx=X 的价格即“1 美元兑 xxx”；EURUSD=X、GBPUSD=X、AUDUSD=X 的价格是
   // “1 单位外币兑美元”，进 USD 基准表时取倒数。
   var YAHOO_CORE_PAIRS = ['USD/CNY', 'USD/THB', 'USD/HKD', 'EUR/USD', 'GBP/USD', 'USD/JPY'];
-  var YAHOO_OPTIONAL_PAIRS = ['USD/SGD', 'AUD/USD', 'USD/CAD', 'USD/KRW'];
+  var YAHOO_OPTIONAL_PAIRS = ['USD/SGD', 'AUD/USD', 'USD/CAD', 'USD/KRW',
+    'USD/MYR', 'USD/IDR', 'USD/PHP', 'USD/INR'];
 
   function isFiniteNumber(v) {
     return typeof v === 'number' && Number.isFinite(v);
@@ -531,19 +536,29 @@
     return { ok: true, watchlist: list, errors: [] };
   }
 
-  /* 7. 目录搜索（规范 v2 §7.1）：本地匹配，不联网。
-     中国股票：代码/中文名/拼音全拼/拼音首字母/交易所；
-     港股：代码（0700.HK 或 0700）/中文名/英文名；
-     美股：代码/英文公司名/中文别名；其余：代码/名称。
+  /* 7. 目录搜索（规范 v2 §7.1，v3.4 全分类拼音模糊搜索）：本地匹配，不联网。
+     匹配字段（所有分类相同）：代码/符号、中文名、拼音（全拼、去空格、首字母）、
+     英文名/公司名、交易所中文名。查询去掉空格后匹配，支持部分输入
+     （如“mao”→贵州茅台、“ta”→贵州茅台/特斯拉、“pingguo”→苹果）。
      返回按匹配质量排序的条目数组（最多 50 条）；空 query 返回全部目录。 */
   function searchCatalog(catalog, query) {
     var list = Array.isArray(catalog) ? catalog : [];
     var q = String(query === null || query === undefined ? '' : query).trim().toLowerCase();
     if (!q) return list.slice();
-    var qNoDot = q.replace(/\.hk$/i, '').replace(/\.ss$/i, '').replace(/\.sz$/i, '');
+    var qFlat = q.replace(/\s+/g, '');
+    var qNoDot = qFlat.replace(/\.hk$/i, '').replace(/\.ss$/i, '').replace(/\.sz$/i, '');
     function initials(pinyin) {
       if (!pinyin) return '';
       return pinyin.split(/\s+/).map(function (s) { return s.charAt(0); }).join('');
+    }
+    // 子序列匹配：q 的每个字符按顺序出现在 hay 里（宽松模糊，如“ta”匹配“tesila”）
+    function isSubsequence(needle, hay) {
+      if (!needle || !hay) return false;
+      var j = 0;
+      for (var i = 0; i < hay.length && j < needle.length; i++) {
+        if (hay[i] === needle[j]) j++;
+      }
+      return j === needle.length;
     }
     function score(entry) {
       var sym = String(entry.symbol || '').toLowerCase();
@@ -555,20 +570,18 @@
       var init = initials(entry.pinyin);
       var ex = String(entry.exchange || '').toLowerCase();
       var exZh = String(entry.exchangeZh || '').toLowerCase();
-      var cls = entry.assetClass;
-      if (sym === q || code === q || code === qNoDot) return 100;
-      if (code.indexOf(q) === 0 || sym.indexOf(q) === 0) return 90;
-      if (zh && zh.indexOf(q) >= 0) return 80;
-      if (en && en.indexOf(q) >= 0) return 75;
-      if (cls === 'cn-stock') {
-        if (pyFlat && pyFlat.indexOf(q.replace(/\s+/g, '')) >= 0) return 70;
-        if (init && (init.indexOf(q) === 0 || init.indexOf(q) >= 0)) return 65;
-        if (exZh && exZh.indexOf(q) >= 0) return 60;
-        if (ex && ex === q) return 60;
-      }
-      if (cls === 'hk-stock' && code === qNoDot) return 100;
-      if (sym.indexOf(q) >= 0 || code.indexOf(q) >= 0) return 50;
-      if (pyFlat && pyFlat.indexOf(q) >= 0) return 40;
+      if (sym === qFlat || code === qFlat || code === qNoDot) return 100;
+      if (code.indexOf(qFlat) === 0 || sym.indexOf(qFlat) === 0) return 90;
+      if (zh && zh.indexOf(qFlat) >= 0) return 80;
+      if (en && en.indexOf(qFlat) >= 0) return 75;
+      if (pyFlat && pyFlat.indexOf(qFlat) >= 0) return 70;
+      if (init && init.indexOf(qFlat) === 0) return 68;
+      if (init && init.indexOf(qFlat) >= 0) return 65;
+      if (exZh && exZh.indexOf(q) >= 0) return 60;
+      if (ex && ex === qFlat) return 60;
+      if (sym.indexOf(qFlat) >= 0 || code.indexOf(qFlat) >= 0) return 50;
+      if (pyFlat && isSubsequence(qFlat, pyFlat)) return 45;
+      if (en && isSubsequence(qFlat, en.replace(/[^a-z]/g, ''))) return 40;
       return -1;
     }
     var scored = [];
@@ -578,6 +591,32 @@
     });
     scored.sort(function (a, b) { return b.score - a.score; });
     return scored.slice(0, 50).map(function (x) { return x.entry; });
+  }
+
+  /* 7.1 Yahoo 日内价涨跌幅：(price - prevClose) / prevClose * 100。
+     任一值无效时返回 null（不进榜、不编造）。 */
+  function quoteChangePct(price, prevClose) {
+    // 注意：Number(null) === 0，必须先排除 null/undefined，否则无价格会算出 -100%
+    if (price === null || price === undefined || prevClose === null || prevClose === undefined) return null;
+    var p = toNumber(price);
+    var pc = toNumber(prevClose);
+    if (p === null || pc === null || pc <= 0) return null;
+    return ((p - pc) / pc) * 100;
+  }
+
+  /* 7.2 排行榜过滤（纯函数，可测）：只保留有价且有涨跌幅的行；
+     涨幅榜只收 change > 0，跌幅榜只收 change < 0；按涨跌幅排序取前 limit 条
+     （默认 10）。无价/无涨跌幅的行不留空行，直接排除。 */
+  function rankTop(items, tab, limit) {
+    var n = (limit === undefined || limit === null) ? 10 : limit;
+    var arr = (Array.isArray(items) ? items : []).filter(function (x) {
+      if (!x || typeof x.price !== 'number' || !Number.isFinite(x.price)) return false;
+      if (typeof x.change !== 'number' || !Number.isFinite(x.change)) return false;
+      if (tab === 'losers') return x.change < 0;
+      return x.change > 0;
+    });
+    arr.sort(function (a, b) { return tab === 'losers' ? a.change - b.change : b.change - a.change; });
+    return arr.slice(0, n);
   }
 
   /* 产品排序：key 为 change（涨跌幅降序）/ name（名称升序）/ price（价格降序）。
@@ -649,6 +688,8 @@
     alertStatusFromLegacy: alertStatusFromLegacy,
     mergeBackup: mergeBackup,
     searchCatalog: searchCatalog,
+    quoteChangePct: quoteChangePct,
+    rankTop: rankTop,
     sortProducts: sortProducts,
     chineseDisplayName: chineseDisplayName,
     holdingsToCSV: holdingsToCSV,

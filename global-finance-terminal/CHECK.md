@@ -118,17 +118,20 @@ shared/specs/finance-terminal-v1.md、README.md、CHECK.md。
   预警状态统一（active/paused/triggered）、备份 version 2（导入同时接受 v1 与 v2）、
   符号命名空间映射表（便携版 ↔ Space 版，未在表里原样保留并标注“未映射”）。
 - `shared/data/symbols.json` 与 `global-finance-terminal/assets/data/symbols.json`
-  两份内容完全一致（`diff` 无差异）：共 146 条——指数 15 + 原油 2（指数分类下“商品”
-  小节）、外汇 11、美股 30、中国股票 50、香港股票 30、加密货币 6、贵金属 2；
-  symbol 唯一；无价格字段（目录只做搜索与展示）。
+  两份内容完全一致（`diff` 无差异）：共 258 条——指数 19（含创业板指、恒生科技；
+  原油 2 在指数分类下“商品”小节）、外汇 15、美股 60、中国股票 100、香港股票 50、
+  加密货币 12、贵金属 2；symbol 唯一；中文名都有拼音（英文名条目 COIN/DDOG/SHOP/
+  Chainlink 除外）；无价格字段（目录只做搜索与展示）。
 - 便携版加载目录先试 `../shared/data/symbols.json`，失败回退包内
   `assets/data/symbols.json`；两者都失败时用内置最小目录（8 条），页面不白屏。
 
 ## 12. Node 单元测试（全部通过）
 
 - `node tests/finance-core.test.js`：**36 组，通过 36，失败 0**（已升级到 v2 预期）。
-- `node tests/finance-core-v3.test.js`：**75 组，通过 75，失败 0**。
-  覆盖：目录规模与唯一性 9 组；搜索中国股票 7 组（代码/中文名/拼音全拼/首字母/
+- `node tests/finance-core-v3.test.js`：**153 组，通过 153，失败 0**（v3.4：目录 258 条，
+  含全分类拼音模糊搜索 22 组、Yahoo 涨跌幅与排行榜过滤 10 组、新加密符号映射 2 组、
+  Yahoo 拼表扩展到 14 对）。
+  覆盖：目录规模与唯一性 10 组；搜索中国股票 7 组（代码/中文名/拼音全拼/首字母/
   交易所/宁德时代/比亚迪）、港股 5 组（0700.HK/0700/中文名/英文名）、美股 4 组、
   其余分类 4 组、边界 2 组；排序 4 组；v1→v2 迁移 10 组；符号映射 10 组；
   预警状态统一 5 组；合并去重导入 10 组（含重复导入同一份备份 imported=0 回归项）。
@@ -266,3 +269,35 @@ README.md、CHECK.md、DETACHMENT-TEST.md。（测试服务器已停止，端口
 - 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过；
   deploy/ 由打包脚本生成并同步，见第 17 节。
 - 详见 DETACHMENT-TEST.md v3.3 重测。
+
+## 25. v3.4 测试（全部通过）
+
+- `node --check`：全部 JS 通过（finance-core.js、api.js、app.js、config.js、charts.js、utils.js）。
+- `node tests/finance-core.test.js`：36 组全过。
+- `node tests/finance-core-v3.test.js`：**153 组全过**（原 118 组 + v3.4 新增 35 组：
+  目录规模更新、拼音全分类搜索 22 组、Yahoo 涨跌幅与排行榜过滤 10 组、
+  新加密符号映射 2 组、Yahoo 拼表扩展到 14 对）。
+- `node tests/fx-fallback.test.js`：**25 组全过**（汇率逻辑未改，重跑确认）。
+- `node tests/yahoo-quotes.test.js`：**9 组全过**（桩 fetch：价格/涨跌幅计算、
+  失败标的与无上一收盘价的标的省略、不编造）。
+- `LIVE_YAHOO=1 node tests/yahoo-quotes.test.js`：**15 组全过**。实网取到 53/53：
+  AAPL 354.07（+1.43%）、600519.SS 1450.09（-0.68%）、0700.HK 345（+1.00%）、
+  SPX 7201.09（-0.50%）、上证指数 3513.65（-0.98%）、创业板指 2263.62（-0.67%）。
+  测试中发现并修复 2 个真问题：`quoteChangePct(null, …)` 因 `Number(null)===0`
+  算出 -100%（改为先排除 null/undefined）；测试断言误把深证成指的 Yahoo 代码
+  399001.SZ 当目录 symbol（目录 symbol 是 SZI）。
+- 搜索抽查（任务指定）：搜“pingguo”找到苹果、“tengxun”找到腾讯控股、
+  “maotai”找到贵州茅台、“bitcoin”找到比特币、“0700”找到腾讯控股，全部通过。
+- 本地 http.server：11 个文件全部 200。
+- 目录两份 `diff` 一致：258 条（指数 19、外汇 15、美股 60、A股 100、港股 50、
+  加密 12、贵金属 2），中文名拼音全补齐。
+
+## 26. v3.4 未在本地验证的项
+
+- 浏览器端：模糊搜索的实际输入体验、排行榜多分类显示与分类筛选隐藏、Yahoo 排行价
+  在浏览器里的可用性（可能被限流/拦截；失败的标的不进榜，不留空行）、TradingView
+  widget 渲染、localStorage 持久化、文件导入导出点击操作、浏览器通知弹出，
+  均需真实浏览器确认（无浏览器实测环境）。
+- 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过；
+  deploy/ 由打包脚本生成并同步，见第 17 节。
+- 详见 DETACHMENT-TEST.md v3.4 重测。

@@ -19,17 +19,18 @@ function has(name, arr, sym) {
   ok ? pass++ : fail++;
 }
 
-// 0. 目录规模
-eq('目录总数 146', CATALOG.length, 146);
-eq('目录指数 15+原油2=17', CATALOG.filter(function (x) { return x.assetClass === 'index'; }).length, 17);
-eq('目录外汇 11', CATALOG.filter(function (x) { return x.assetClass === 'fx'; }).length, 11);
-eq('目录美股 30', CATALOG.filter(function (x) { return x.assetClass === 'us-stock'; }).length, 30);
-eq('目录A股 50', CATALOG.filter(function (x) { return x.assetClass === 'cn-stock'; }).length, 50);
-eq('目录港股 30', CATALOG.filter(function (x) { return x.assetClass === 'hk-stock'; }).length, 30);
-eq('目录加密 6', CATALOG.filter(function (x) { return x.assetClass === 'crypto'; }).length, 6);
+// 0. 目录规模（v3.4：258 条）
+eq('目录总数 258', CATALOG.length, 258);
+eq('目录指数 17+创业板指+恒生科技=19', CATALOG.filter(function (x) { return x.assetClass === 'index'; }).length, 19);
+eq('目录外汇 15', CATALOG.filter(function (x) { return x.assetClass === 'fx'; }).length, 15);
+eq('目录美股 60', CATALOG.filter(function (x) { return x.assetClass === 'us-stock'; }).length, 60);
+eq('目录A股 100', CATALOG.filter(function (x) { return x.assetClass === 'cn-stock'; }).length, 100);
+eq('目录港股 50', CATALOG.filter(function (x) { return x.assetClass === 'hk-stock'; }).length, 50);
+eq('目录加密 12', CATALOG.filter(function (x) { return x.assetClass === 'crypto'; }).length, 12);
 eq('目录贵金属 2', CATALOG.filter(function (x) { return x.assetClass === 'metal'; }).length, 2);
+eq('目录中文名都有拼音', CATALOG.filter(function (x) { return x.nameZh && !x.nameZh.match(/^[\x00-\x7F]*$/) && !x.pinyin; }).length, 0);
 eq('目录无价格字段', CATALOG.some(function (x) { return 'price' in x; }), false);
-eq('目录 symbol 唯一', new Set(CATALOG.map(function (x) { return x.symbol; })).size, 146);
+eq('目录 symbol 唯一', new Set(CATALOG.map(function (x) { return x.symbol; })).size, 258);
 
 // 1. 搜索：中国股票（代码 / 中文名 / 拼音全拼 / 拼音首字母 / 交易所）
 has('搜索CN 代码 600519', FC.searchCatalog(CATALOG, '600519'), '600519.SS');
@@ -59,7 +60,7 @@ has('搜索外汇 USD/CNY', FC.searchCatalog(CATALOG, 'USD/CNY'), 'USD/CNY');
 has('搜索加密 BTC', FC.searchCatalog(CATALOG, 'BTC'), 'bitcoin');
 has('搜索贵金属 黄金', FC.searchCatalog(CATALOG, '黄金'), 'gold');
 eq('搜索无结果为空数组', FC.searchCatalog(CATALOG, '不存在的股票xyz'), []);
-eq('搜索空 query 返回全部', FC.searchCatalog(CATALOG, '').length, 146);
+eq('搜索空 query 返回全部', FC.searchCatalog(CATALOG, '').length, 258);
 
 // 5. 排序
 const rows = [
@@ -172,7 +173,11 @@ function yahooResults() {
     'USD/SGD': { price: 1.35, time: t, prevClose: null },
     'AUD/USD': { price: 0.65, time: t, prevClose: null },
     'USD/CAD': { price: 1.43, time: t, prevClose: null },
-    'USD/KRW': { price: 1400, time: t, prevClose: null }
+    'USD/KRW': { price: 1400, time: t, prevClose: null },
+    'USD/MYR': { price: 4.12, time: t, prevClose: 4.1 },
+    'USD/IDR': { price: 16000, time: t, prevClose: null },
+    'USD/PHP': { price: 58, time: t, prevClose: null },
+    'USD/INR': { price: 88, time: t, prevClose: null }
   };
 }
 var yr = FC.yahooRatesFromResults(yahooResults());
@@ -185,7 +190,8 @@ eq('Yahoo 拼表 KRW', yr && yr.rates.KRW, 1400);
 eq('Yahoo 拼表 sourceUpdatedAt', yr && yr.sourceUpdatedAt.toISOString(), new Date(1764000000 * 1000).toISOString());
 eq('Yahoo 拼表 CNY 涨跌', yr && Math.round(yr.pairChanges['USD/CNY'] * 10000) / 10000, Math.round(((6.6647 - 6.65) / 6.65 * 100) * 10000) / 10000);
 eq('Yahoo 拼表无 prevClose 涨跌 null', yr && yr.pairChanges['USD/THB'], null);
-eq('Yahoo 拼表 covered 10 对', yr && yr.covered.length, 10);
+eq('Yahoo 拼表 covered 14 对', yr && yr.covered.length, 14);
+eq('Yahoo 拼表 MYR', yr && yr.rates.MYR, 4.12);
 eq('Yahoo 拼表 missing 0 对', yr && yr.missing.length, 0);
 var yrMissingCore = yahooResults(); delete yrMissingCore['USD/CNY'];
 eq('Yahoo 缺核心对返回 null', FC.yahooRatesFromResults(yrMissingCore), null);
@@ -218,6 +224,52 @@ eq('中文名 无中文名不编造', FC.chineseDisplayName('Dogecoin', null), '
 eq('中文名 德国DAX 不变', FC.chineseDisplayName('德国DAX', '德国DAX'), '德国DAX');
 eq('中文名 万科A 不变', FC.chineseDisplayName('万科A', '万科A'), '万科A');
 eq('中文名 空名为空', FC.chineseDisplayName(null, null), '');
+
+// 14. v3.4：全分类拼音模糊搜索（代码/中文名/拼音/英文名/交易所，查询去空格、支持部分输入）
+// 抽查（任务指定）：pingguo→苹果、tengxun→腾讯、maotai→贵州茅台、bitcoin→比特币、0700→腾讯控股
+has('搜索拼音 pingguo→苹果', FC.searchCatalog(CATALOG, 'pingguo'), 'AAPL');
+has('搜索拼音 tengxun→腾讯控股', FC.searchCatalog(CATALOG, 'tengxun'), '0700.HK');
+has('搜索拼音 maotai→贵州茅台', FC.searchCatalog(CATALOG, 'maotai'), '600519.SS');
+has('搜索英文 bitcoin→比特币', FC.searchCatalog(CATALOG, 'bitcoin'), 'bitcoin');
+has('搜索代码 0700→腾讯控股', FC.searchCatalog(CATALOG, '0700'), '0700.HK');
+has('搜索拼音首字母 pg→苹果', FC.searchCatalog(CATALOG, 'pg'), 'AAPL');
+has('搜索拼音首字母 tx→腾讯控股', FC.searchCatalog(CATALOG, 'tx'), '0700.HK');
+has('搜索拼音带空格 ping guo→苹果', FC.searchCatalog(CATALOG, 'ping guo'), 'AAPL');
+has('搜索部分输入 mao→贵州茅台', FC.searchCatalog(CATALOG, 'mao'), '600519.SS');
+has('搜索部分输入 ta→贵州茅台', FC.searchCatalog(CATALOG, 'ta'), '600519.SS');
+has('搜索部分输入 ta→特斯拉', FC.searchCatalog(CATALOG, 'ta'), 'TSLA');
+has('搜索拼音 tesila→特斯拉', FC.searchCatalog(CATALOG, 'tesila'), 'TSLA');
+has('搜索拼音 bitebi→比特币', FC.searchCatalog(CATALOG, 'bitebi'), 'bitcoin');
+has('搜索拼音 huangjin→黄金', FC.searchCatalog(CATALOG, 'huangjin'), 'gold');
+has('搜索拼音 meiyuan→美元指数', FC.searchCatalog(CATALOG, 'meiyuan'), 'DXY');
+has('搜索新A股 隆基绿能', FC.searchCatalog(CATALOG, '隆基绿能'), '601012.SS');
+has('搜索新美股 palantir→帕兰蒂尔', FC.searchCatalog(CATALOG, 'palantir'), 'PLTR');
+has('搜索新港股 李宁', FC.searchCatalog(CATALOG, '李宁'), '2331.HK');
+has('搜索新加密 cardano→艾达币', FC.searchCatalog(CATALOG, 'cardano'), 'cardano');
+has('搜索新外汇 USD/MYR', FC.searchCatalog(CATALOG, 'USD/MYR'), 'USD/MYR');
+has('搜索新指数 创业板指', FC.searchCatalog(CATALOG, '创业板指'), 'GEM');
+eq('搜索最多返回 50 条', FC.searchCatalog(CATALOG, 'a').length <= 50, true);
+
+// 15. v3.4：Yahoo 涨跌幅与排行榜过滤（纯函数）
+eq('涨跌幅 (354.07-349.08)/349.08', Math.round(FC.quoteChangePct(354.07, 349.08) * 10000) / 10000, Math.round(((354.07 - 349.08) / 349.08 * 100) * 10000) / 10000);
+eq('涨跌幅 无上一收盘为 null', FC.quoteChangePct(100, null), null);
+eq('涨跌幅 上一收盘 0 为 null', FC.quoteChangePct(100, 0), null);
+eq('涨跌幅 无价格为 null', FC.quoteChangePct(null, 100), null);
+var rankSample = [
+  { symbol: 'A', name: '甲', price: 10, change: 5, category: 'us-stock' },
+  { symbol: 'B', name: '乙', price: 20, change: -3, category: 'us-stock' },
+  { symbol: 'C', name: '丙', price: 30, change: 2, category: 'crypto' },
+  { symbol: 'D', name: '丁', price: null, change: 9, category: 'crypto' },
+  { symbol: 'E', name: '戊', price: 40, change: null, category: 'crypto' },
+  { symbol: 'F', name: '己', price: 50, change: 0, category: 'index' }
+];
+eq('排行榜涨幅榜只收>0且按涨跌排', FC.rankTop(rankSample, 'gainers').map(function (x) { return x.symbol; }), ['A', 'C']);
+eq('排行榜跌幅榜只收<0', FC.rankTop(rankSample, 'losers').map(function (x) { return x.symbol; }), ['B']);
+eq('排行榜无价/无涨跌/零涨跌不留空行', FC.rankTop(rankSample, 'gainers').length, 2);
+eq('排行榜 limit 生效', FC.rankTop(rankSample, 'gainers', 1).map(function (x) { return x.symbol; }), ['A']);
+eq('排行榜空输入为空', FC.rankTop([], 'gainers'), []);
+eq('新加密符号映射 cardano', FC.normalizeSymbol('cardano', 'space'), 'ADA-USD');
+eq('新加密符号映射 litecoin', FC.normalizeSymbol('litecoin', 'space'), 'LTC-USD');
 
 console.log('\n共 ' + (pass + fail) + ' 组，通过 ' + pass + '，失败 ' + fail);
 process.exit(fail ? 1 : 0);

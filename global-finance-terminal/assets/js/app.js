@@ -5,7 +5,7 @@
 (function(){
   'use strict';
   var CFG = window.GFT_CONFIG, U = window.SharedUtils, API = window.GFT_API, CH = window.GFT_CHARTS, FC = window.FinanceCore;
-  var state = { fx:null, crypto:null, gold:null, silver:null, markets:null, auto:true, timer:null, lastRefresh:null,
+  var state = { fx:null, crypto:null, gold:null, silver:null, markets:null, rankQuotes:null, rankQuotesAt:null, auto:true, timer:null, lastRefresh:null,
     catalog:[], catalogBySymbol:{}, catalogLoaded:false,
     view:'home', detailSymbol:null, detailRange:'1D', detailIndicator:'none',
     activeCategory:'index',
@@ -15,14 +15,14 @@
 
   // 目录加载失败时的最小内置目录（仅保证页面可用；正常情况用 shared/data/symbols.json）
   var EMBEDDED_CATALOG = [
-    { symbol:'bitcoin', assetClass:'crypto', code:'BTC', nameZh:'比特币', nameEn:'Bitcoin', pinyin:'', exchange:'CRYPTO', exchangeZh:'加密货币', tradingViewSymbol:'BITSTAMP:BTCUSD', currency:'USD', group:'' },
-    { symbol:'ethereum', assetClass:'crypto', code:'ETH', nameZh:'以太坊', nameEn:'Ethereum', pinyin:'', exchange:'CRYPTO', exchangeZh:'加密货币', tradingViewSymbol:'BITSTAMP:ETHUSD', currency:'USD', group:'' },
-    { symbol:'gold', assetClass:'metal', code:'XAU', nameZh:'黄金', nameEn:'Gold', pinyin:'', exchange:'METAL', exchangeZh:'贵金属', tradingViewSymbol:'OANDA:XAUUSD', currency:'USD', group:'' },
-    { symbol:'silver', assetClass:'metal', code:'XAG', nameZh:'白银', nameEn:'Silver', pinyin:'', exchange:'METAL', exchangeZh:'贵金属', tradingViewSymbol:'OANDA:XAGUSD', currency:'USD', group:'' },
-    { symbol:'USD/CNY', assetClass:'fx', code:'USD/CNY', nameZh:'美元/人民币', nameEn:'US Dollar / Chinese Yuan', pinyin:'', exchange:'FX', exchangeZh:'外汇', tradingViewSymbol:'FX:USDCNY', currency:'CNY', group:'' },
-    { symbol:'USD/THB', assetClass:'fx', code:'USD/THB', nameZh:'美元/泰铢', nameEn:'US Dollar / Thai Baht', pinyin:'', exchange:'FX', exchangeZh:'外汇', tradingViewSymbol:'FX:USDTHB', currency:'THB', group:'' },
-    { symbol:'SPX', assetClass:'index', code:'SPX', nameZh:'标普500', nameEn:'S&P 500', pinyin:'', exchange:'INDEX', exchangeZh:'指数', tradingViewSymbol:'SP:SPX', currency:'USD', group:'' },
-    { symbol:'NDX', assetClass:'index', code:'NDX', nameZh:'纳斯达克100', nameEn:'Nasdaq 100', pinyin:'', exchange:'INDEX', exchangeZh:'指数', tradingViewSymbol:'NASDAQ:NDX', currency:'USD', group:'' }
+    { symbol:'bitcoin', assetClass:'crypto', code:'BTC', nameZh:'比特币', nameEn:'Bitcoin', pinyin:'bi te bi', exchange:'CRYPTO', exchangeZh:'加密货币', tradingViewSymbol:'BITSTAMP:BTCUSD', currency:'USD', group:'' },
+    { symbol:'ethereum', assetClass:'crypto', code:'ETH', nameZh:'以太坊', nameEn:'Ethereum', pinyin:'yi tai fang', exchange:'CRYPTO', exchangeZh:'加密货币', tradingViewSymbol:'BITSTAMP:ETHUSD', currency:'USD', group:'' },
+    { symbol:'gold', assetClass:'metal', code:'XAU', nameZh:'黄金', nameEn:'Gold', pinyin:'huang jin', exchange:'METAL', exchangeZh:'贵金属', tradingViewSymbol:'OANDA:XAUUSD', currency:'USD', group:'' },
+    { symbol:'silver', assetClass:'metal', code:'XAG', nameZh:'白银', nameEn:'Silver', pinyin:'bai yin', exchange:'METAL', exchangeZh:'贵金属', tradingViewSymbol:'OANDA:XAGUSD', currency:'USD', group:'' },
+    { symbol:'USD/CNY', assetClass:'fx', code:'USD/CNY', nameZh:'美元/人民币', nameEn:'US Dollar / Chinese Yuan', pinyin:'mei yuan ren min bi', exchange:'FX', exchangeZh:'外汇', tradingViewSymbol:'FX:USDCNY', currency:'CNY', group:'' },
+    { symbol:'USD/THB', assetClass:'fx', code:'USD/THB', nameZh:'美元/泰铢', nameEn:'US Dollar / Thai Baht', pinyin:'mei yuan tai zhu', exchange:'FX', exchangeZh:'外汇', tradingViewSymbol:'FX:USDTHB', currency:'THB', group:'' },
+    { symbol:'SPX', assetClass:'index', code:'SPX', nameZh:'标普500', nameEn:'S&P 500', pinyin:'biao pu 500', exchange:'INDEX', exchangeZh:'指数', tradingViewSymbol:'SP:SPX', currency:'USD', group:'' },
+    { symbol:'NDX', assetClass:'index', code:'NDX', nameZh:'纳斯达克100', nameEn:'Nasdaq 100', pinyin:'na si da ke 100', exchange:'INDEX', exchangeZh:'指数', tradingViewSymbol:'NASDAQ:NDX', currency:'USD', group:'' }
   ];
 
   /* ---------- 设置 ---------- */
@@ -328,7 +328,13 @@
     });
   }
 
-  /* ---------- 排行榜（Top 10，只显示名称/价格/涨跌幅） ---------- */
+  /* ---------- 排行榜（Top 10，只显示名称/价格/涨跌幅） ----------
+     v3.4：覆盖 7 个分类中有涨跌幅数据的分类。只收有价且有涨跌幅的行，
+     无价/无涨跌幅一律不显示、不留空行；涨幅榜只收 change > 0，跌幅榜只收
+     change < 0（由 FinanceCore.rankTop 过滤排序）。数据来源：
+     加密货币 CoinGecko markets；外汇用汇率表交叉价 + 当日涨跌（pairChanges，
+     日更备用源无涨跌则不进榜）；指数与精选股票用 Yahoo Finance 日内价
+     （现价与上一收盘价算涨跌幅）；贵金属 gold-api 无涨跌幅数据，不进榜。 */
   function rankingItems(){
     var items = [], excludedStale = 0, excludedNoChange = 0;
     if(state.markets && state.markets.ok){
@@ -339,34 +345,83 @@
         // v3.2：排行榜只显示中文名，不显示英文代码/缩写。CoinGecko 返回的是英文名
         // （如 Bitcoin），优先用目录中文名（比特币）；无中文名时去掉括号英文与末尾代码。
         var ce = catalogEntry(c.id);
-        items.push({ symbol:c.id, name:FC.chineseDisplayName(c.name, ce ? ce.nameZh : null), price:c.current_price, change:c.price_change_percentage_24h, category:'crypto', source:'CoinGecko' });
+        items.push({ symbol:c.id, name:FC.chineseDisplayName(c.name, ce ? ce.nameZh : null), price:c.current_price, change:c.price_change_percentage_24h, category:'crypto', currency:'USD', source:'CoinGecko' });
       });
     }
-    // 外汇/贵金属有价但无涨跌幅，不进涨跌榜（计数说明）
-    ['USD/CNY','USD/THB','USD/HKD','EUR/USD','GBP/USD','USD/JPY'].forEach(function(){
-      if(state.fx && state.fx.ok) excludedNoChange++;
-    });
+    if(state.fx && state.fx.ok && !isResultStale('fx', state.fx)){
+      Object.keys(state.fx.pairChanges || {}).forEach(function(pair){
+        var ch = state.fx.pairChanges[pair];
+        if(typeof ch !== 'number'){ excludedNoChange++; return; }
+        var parts = pair.split('/');
+        if(parts.length !== 2){ excludedNoChange++; return; }
+        var rate = FC.convertCurrency(1, parts[0], parts[1], state.fx.rates);
+        if(rate === null){ excludedNoChange++; return; }
+        var ce2 = catalogEntry(pair);
+        items.push({ symbol:pair, name: ce2 ? (ce2.nameZh || pair) : pair, price:rate, change:ch, category:'fx', currency:parts[1], source:state.fx.source });
+      });
+    }
+    if(state.rankQuotes && state.rankQuotes.ok){
+      Object.keys(state.rankQuotes.data).forEach(function(sym){
+        var q = state.rankQuotes.data[sym];
+        var ce3 = catalogEntry(sym);
+        if(!ce3){ excludedNoChange++; return; }
+        items.push({ symbol:sym, name:FC.chineseDisplayName(ce3.nameZh || ce3.nameEn || sym, ce3.nameZh), price:q.price, change:q.change, category:ce3.assetClass, currency:ce3.currency || 'USD', source:'Yahoo Finance' });
+      });
+    }
+    // 贵金属：gold-api 只给现价、无涨跌幅数据，不进榜（不编造）
     if(state.gold && state.gold.ok) excludedNoChange++;
     if(state.silver && state.silver.ok) excludedNoChange++;
     return { items:items, excludedStale:excludedStale, excludedNoChange:excludedNoChange };
   }
+  // 排行榜 Yahoo 标的：指数映射 + 精选股票（config.yahooQuotes）
+  function buildRankingJobs(){
+    var jobs = [], seen = {};
+    var idxMap = (CFG.yahooQuotes && CFG.yahooQuotes.indexTickers) || {};
+    Object.keys(idxMap).forEach(function(sym){
+      if(!seen[sym]){ seen[sym] = 1; jobs.push({ symbol:sym, ticker:idxMap[sym] }); }
+    });
+    ((CFG.yahooQuotes && CFG.yahooQuotes.rankStocks) || []).forEach(function(sym){
+      if(!seen[sym]){ seen[sym] = 1; jobs.push({ symbol:sym, ticker:sym }); }
+    });
+    return jobs;
+  }
+  // 排行榜 Yahoo 价 5 分钟缓存一次（不随每 60 秒自动刷新重复请求，防限流）
+  async function loadRankQuotes(){
+    var cacheMs = (CFG.yahooQuotes && CFG.yahooQuotes.cacheMs) || 5*60*1000;
+    if(state.rankQuotes && state.rankQuotesAt && (Date.now() - state.rankQuotesAt.getTime()) < cacheMs) return;
+    try{
+      var r = await API.getYahooQuotes(buildRankingJobs());
+      if(r && r.ok){ state.rankQuotes = r; state.rankQuotesAt = new Date(); renderRankings(); }
+    }catch(e){ /* Yahoo 排行源失败：只显示已有分类，不留空行 */ }
+  }
   function renderRankings(){
     var wrap=$('rankings'); if(!wrap) return;
     var r = rankingItems();
-    var list = r.items.slice();
-    if(state.rankFilter !== 'all') list = list.filter(function(x){ return x.category === state.rankFilter; });
-    list.sort(function(a,b){ return state.rankTab === 'gainers' ? b.change - a.change : a.change - b.change; });
-    list = list.slice(0, 10);
+    // 有可排数据的分类才出现在筛选里；某分类无可排数据就不显示该分类的排行区
+    var catsWithData = {};
+    r.items.forEach(function(x){ catsWithData[x.category] = true; });
+    var sel = $('rank-filter');
+    if(sel){
+      var cur = state.rankFilter;
+      var opts = ['all'].concat(CFG.categories.map(function(c){ return c.id; }).filter(function(id){ return catsWithData[id]; }));
+      sel.innerHTML = opts.map(function(id){
+        return '<option value="'+esc(id)+'"'+(id === cur ? ' selected' : '')+'>'+esc(id === 'all' ? '全部分类' : categoryLabel(id))+'</option>';
+      }).join('');
+      if(opts.indexOf(cur) < 0){ state.rankFilter = 'all'; sel.value = 'all'; }
+    }
+    var list = FC.rankTop(r.items.filter(function(x){ return state.rankFilter === 'all' || x.category === state.rankFilter; }), state.rankTab, 10);
     var rows = list.map(function(x, i){
-      return '<div class="row" data-open="'+esc(x.symbol)+'" style="cursor:pointer"><span>'+(i+1)+'. '+esc(x.name)+'</span><span>'+esc(U.formatNumber(x.price, 2))+' USD</span><span class="'+(x.change>=0?'up':'down')+'">'+U.formatPct(x.change)+'</span></div>';
+      return '<div class="row" data-open="'+esc(x.symbol)+'" style="cursor:pointer"><span>'+(i+1)+'. '+esc(x.name)+'</span><span>'+esc(U.formatNumber(x.price, 2))+' '+esc(x.currency || 'USD')+'</span><span class="'+(x.change>=0?'up':'down')+'">'+U.formatPct(x.change)+'</span></div>';
     }).join('');
     var note = '';
     if(!list.length){
       note = state.rankFilter === 'all'
-        ? '<p class="muted">暂无排行数据（加密货币接口不可用时显示）。</p>'
-        : '<p class="muted">该分类暂无涨跌幅数据（无免费直连涨跌接口）。</p>';
+        ? '<p class="muted">暂无排行数据（行情接口不可用时显示）。</p>'
+        : '<p class="muted">该分类暂无可排数据（无涨跌幅数据的标的不进榜）。</p>';
     } else {
-      note = '<p class="small muted">来源：CoinGecko · 更新：'+esc(U.formatLocalTime(state.markets ? state.markets.sourceUpdatedAt : null))
+      var sources = {};
+      list.forEach(function(x){ sources[x.source] = true; });
+      note = '<p class="small muted">来源：'+esc(Object.keys(sources).join(' / '))
         + (r.excludedStale ? ' · 已排除过期标的 '+r.excludedStale+' 个' : '')
         + (r.excludedNoChange ? ' · 已排除无涨跌幅数据的标的 '+r.excludedNoChange+' 个' : '') + '</p>';
     }
@@ -701,6 +756,7 @@
     var fx=await fxP, c=await cP, g=await gP, s=await sP, m=await mP;
     state.fx=fx; state.crypto=c; state.gold=g; state.silver=s; state.markets=m; state.lastRefresh=new Date();
     renderConverter(); renderPrices(); renderHoldings(); renderAlertSummary(); renderAlertsFull(); renderRankings(); renderClock(); checkAlerts();
+    loadRankQuotes(); // 排行榜 Yahoo 价（5 分钟缓存）：到货后重绘排行榜，不阻塞本次刷新
     if(state.view === 'detail'){ renderDetailHeader(); renderDetailHoldings(); renderDetailAlerts(); }
     $('refresh-status').textContent='最后刷新：'+U.formatLocalTime(state.lastRefresh)+(state.auto?' · 每 60 秒自动刷新':' · 自动刷新已暂停');
   }

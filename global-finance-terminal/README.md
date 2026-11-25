@@ -24,7 +24,7 @@ global-finance-terminal/
     js/api.js                数据接口层：每个来源一个函数，带超时与失败处理
     js/app.js                业务逻辑：兑换 / 7 分类价格 / 详情页 / 持仓 / 预警 / 排行 / 备份
     js/charts.js             TradingView widget 封装（默认无指标，MA/RSI/MACD 可选）
-    data/symbols.json        产品目录副本（与 ../shared/data/symbols.json 内容一致，部署打包用）
+    data/symbols.json        产品目录副本（与 ../shared/data/symbols.json 内容一致，部署打包用；v3.4 共 258 条）
   tests/finance-core.test.js Node 单元测试（36 组）
   tests/finance-core-v3.test.js Node 单元测试 v3（75 组：搜索/排序/迁移/映射/去重）
   docs/DESIGN-v3.md          v3 设计方案（已确认）
@@ -35,7 +35,7 @@ global-finance-terminal/
   css/base.css
   js/utils.js
   js/finance-core.js         共享金融核心逻辑（纯函数，浏览器与 Node 共用）
-  data/symbols.json          产品目录（146 条，Space 与便携版共用；价格不写进目录）
+  data/symbols.json          产品目录（258 条，Space 与便携版共用；价格不写进目录）
   specs/finance-terminal-v1.md  v1 规范（v1 备份仍可导入）
   specs/finance-terminal-v2.md  v2 规范（7 分类 / 自选对象 / 预警状态 / 备份 v2 / 符号映射）
 ```
@@ -174,12 +174,15 @@ python3 -m http.server 8000
 1. **未用 XE**：XE 没有免费公开 API，故汇率用 Yahoo Finance（刷新后更新）为主、Frankfurter (ECB) + er-api（日更）为备用，未接入 XE。Yahoo 在本机 Node 实网测试两次成功（USD/CNY 6.6548，源更新时间 2026-11-24 01:10 UTC），但同机 curl 曾返回 429，Yahoo 可能按客户端限流，浏览器端仍需 Tom 确认；Yahoo 不可用时自动回落到日更备用并如实标注。
 2. **美股/指数/中国股票/香港股票无免费免 Key 直连数字行情接口**：标普 500、纳斯达克、
    美元指数、原油及全部股票的价格与 K 线由 TradingView 免费 widget 展示；便携版列表行
-   不显示这些标的的数字价格与涨跌幅（显示“图表查看”，点进详情页看图表），排行榜也只排
-   有涨跌幅数据的标的（实际为加密货币）。本页不伪造这些标的的数字价格，持仓估值也只对
+   不显示这些标的的数字价格与涨跌幅（显示“图表查看”，点进详情页看图表）。排行榜用
+   Yahoo Finance 日内价补全（指数与精选股票，现价与上一收盘价算涨跌幅；A50 与恒生科技
+   无可靠 Yahoo 代码，不进榜），覆盖指数/外汇/美股/中国股票/香港股票/加密货币；
+   贵金属 gold-api 无涨跌幅数据，不进榜。本页不伪造这些标的的数字价格，持仓估值也只对
    CoinGecko / gold-api 能取到价的标的生效。Space 版有“金融报价服务”直连报价源，不受此限制。
-3. **产品目录只含主流标的**：共 146 条（指数 15 + 原油 2、外汇 11、美股 30、中国股票 50、
-   香港股票 30、加密货币 6、贵金属 2），不含全市场 A股（5000+ 只）；搜索不到的词明确
-   显示“目录中无此产品”。
+3. **产品目录只含主流标的**：共 258 条（指数 19、外汇 15、美股 60、中国股票 100、
+   香港股票 50、加密货币 12、贵金属 2），不含全市场 A股（5000+ 只）；搜索不到的词明确
+   显示“目录中无此产品”。搜索支持代码/中文名/拼音（全拼、去空格、首字母）/英文名/
+   交易所中文名，支持部分输入模糊匹配。
 4. **金价接口可能限流**：gold-api 失败时黄金/白银显示“不可用”+原因，不用模拟价代替。
 5. **CoinGecko 免费版有频率限制**：频繁手动刷新可能触发限流，页面会显示不可用，请等 1 分钟再试。
 6. **Binance 备用未实测通过**：2026-11-24 在本机网络下被地域限制拒绝
@@ -200,7 +203,9 @@ python3 -m http.server 8000
 - `v2: shared finance-core, export/import, freshness, fallback`
 - `GFT v3: portable 7-category + detail page + search`
 - `GFT v3.1: FX refresh-on-update + vertical tabs`
-- `GFT v3.2: horizontal tabs + Chinese-only leaderboard names`（本版）
+- `GFT v3.2: horizontal tabs + Chinese-only leaderboard names`
+- `GFT v3.3: XE color scheme, de-AI look`
+- `GFT v3.4: fuzzy search + bigger catalog + full rankings`（本版）
 
 尚未推 GitHub（本机未登录 GitHub，无远程仓库），推送步骤见 `projects/README.md`。
 不增加付费 API，不产生服务器费用。

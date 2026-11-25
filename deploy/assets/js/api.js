@@ -40,6 +40,56 @@
     return FC.yahooRatesFromResults(results);
   }
 
+  // Yahoo 日内价（v3.4 排行榜用）：指数与精选股票。输入 [{symbol, ticker}]，
+  // symbol 为目录 symbol，ticker 为 Yahoo 代码（如 AAPL、600519.SS、^GSPC）。
+  // 并发上限 CFG.yahooQuotes.concurrency，单个失败不影响其他；取不到的标的
+  // 直接省略，不进榜、不编造。返回 { ok, source, fetchedAt, fetched, total, data }，
+  // data[symbol] = { price, change, time }（change 由现价与上一收盘价算出）。
+  async function getYahooQuotes(jobs){
+    var list = Array.isArray(jobs) ? jobs : [];
+    var baseUrl = (CFG.yahooQuotes && CFG.yahooQuotes.baseUrl) || 'https://query1.finance.yahoo.com/v8/finance/chart';
+    var conc = (CFG.yahooQuotes && CFG.yahooQuotes.concurrency) || 6;
+    var data = {};
+    async function fetchOne(job){
+      var j = await U.fetchJSON(baseUrl + '/' + encodeURIComponent(job.ticker) + '?range=1d&interval=1m', TIMEOUT);
+      var p = FC.parseYahooChart(j);
+      if(!p) return false;
+      var ch = FC.quoteChangePct(p.price, p.prevClose);
+      if(ch === null) return false;
+      data[job.symbol] = { price:p.price, change:ch, time:p.time };
+      return true;
+    }
+    async function runBatch(items){
+      var failed = [];
+      var idx = 0;
+      async function worker(){
+        while(idx < items.length){
+          var job = items[idx++];
+          if(!job || !job.ticker) continue;
+          try{
+            var done = await fetchOne(job);
+            if(!done) failed.push(job);
+          }catch(e){ failed.push(job); }
+        }
+      }
+      var workers = [];
+      for(var w = 0; w < Math.min(conc, items.length); w++) workers.push(worker());
+      await Promise.all(workers);
+      return failed;
+    }
+    var failed = await runBatch(list);
+    // Yahoo 批量请求偶发 429：失败的标的隔 3 秒重试，最多两轮；仍失败则省略
+    // （不进榜、不编造）。重试间隔拉长是因实测 1.2 秒仍在限流窗口内。
+    for(var round = 0; round < 2 && failed.length; round++){
+      await new Promise(function (res) {
+        if (typeof setTimeout === 'function') setTimeout(res, 3000);
+        else res();
+      });
+      failed = await runBatch(failed);
+    }
+    return { ok:true, source:'Yahoo Finance', fetchedAt:new Date(), fetched:Object.keys(data).length, total:list.length, data:data };
+  }
+
   // Frankfurter 全表（取 USD 基准，失败抛错由调用方接住）
   async function fetchFrankfurterRates(){
     var j = await U.fetchJSON(CFG.fx.primary + '?base=USD', TIMEOUT);
@@ -155,5 +205,5 @@
     }
   }
 
-  window.GFT_API = { getFxRates:getFxRates, getCryptoPrices:getCryptoPrices, getCryptoMarkets:getCryptoMarkets, getMetalPrice:getMetalPrice };
+  window.GFT_API = { getFxRates:getFxRates, getCryptoPrices:getCryptoPrices, getCryptoMarkets:getCryptoMarkets, getMetalPrice:getMetalPrice, getYahooQuotes:getYahooQuotes };
 })();
