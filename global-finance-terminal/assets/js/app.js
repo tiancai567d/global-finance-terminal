@@ -8,6 +8,7 @@
   var state = { fx:null, crypto:null, gold:null, silver:null, markets:null, auto:true, timer:null, lastRefresh:null,
     catalog:[], catalogBySymbol:{}, catalogLoaded:false,
     view:'home', detailSymbol:null, detailRange:'1D', detailIndicator:'none',
+    activeCategory:'index',
     rankTab:'gainers', rankFilter:'all', editingHoldingId:null, editingAlertId:null };
   var $ = function(id){ return document.getElementById(id); };
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
@@ -197,68 +198,59 @@
     var favOnly = !!settings.favoritesOnly;
     var order = settings.categoryOrder.slice();
     CFG.categories.forEach(function(c){ if(order.indexOf(c.id) < 0) order.push(c.id); });
-    var html = '';
-    order.forEach(function(catId, idx){
-      var cat = CFG.categories.filter(function(c){ return c.id === catId; })[0];
-      if(!cat) return;
-      var items = list.filter(function(w){ return (w.category || categoryOf(w.symbol)) === catId; });
-      var rows = items.map(rowData);
-      if(favOnly) rows = rows.filter(function(r){ return r.watch.favorite; });
-      // 收藏置顶，再按设置排序
-      rows.sort(function(a,b){
-        if(a.watch.favorite !== b.watch.favorite) return a.watch.favorite ? -1 : 1;
-        return 0;
-      });
-      rows = FC.sortProducts(rows.map(function(r){ return { symbol:r.watch.symbol, name:r.name, price:r.price, change:r.change, _r:r }; }), settings.productSort)
-        .map(function(x){ return x._r; });
-      // 收藏置顶需在排序后仍生效：先按收藏分两组再分别排序
-      var favs = rows.filter(function(r){ return r.watch.favorite; });
-      var rest = rows.filter(function(r){ return !r.watch.favorite; });
-      rows = favs.concat(rest);
-      var collapsed = settings.collapsedCategories.indexOf(catId) >= 0;
-      var groupRows = {};
-      rows.forEach(function(r){
-        var g = (r.entry && r.entry.group) || '';
-        (groupRows[g] = groupRows[g] || []).push(r);
-      });
-      var body = '';
-      Object.keys(groupRows).forEach(function(g){
-        if(g) body += '<div class="small muted" style="margin-top:6px">— ' + esc(g) + ' —</div>';
-        body += groupRows[g].map(rowHtml).join('');
-      });
-      if(!rows.length) body = '<p class="muted small">' + (favOnly ? '本分类暂无收藏。' : '本分类暂无自选，点上方搜索添加产品。') + '</p>';
-      // v3.1 纵向标签页：分类名纵向排成一列标签；点标签，下方展开下拉列表
-      // （该分类的自选产品与价格）；再点收起。外汇分类的来源/状态取实时汇率结果。
-      var tabSource = cat.source, tabState = '';
-      if(catId === 'fx' && state.fx && state.fx.ok){
-        tabSource = state.fx.source;
-        var fxLbl = FC.freshnessLabel(state.fx.kind || 'fx', state.fx.sourceUpdatedAt);
-        if(state.fx.fallback && state.fx.kind === 'fx') fxLbl = '日更（备用）';
-        tabState = ' · ' + fxLbl;
-      }
-      html += '<div class="tab' + (collapsed ? '' : ' active') + '" data-cat="'+esc(catId)+'">'
-        + '<div class="tab-head">'
-        + '<button class="btn secondary tab-toggle" data-cat="'+esc(catId)+'" aria-expanded="'+(collapsed ? 'false' : 'true')+'">'+(collapsed ? '▶' : '▼')+' '+esc(cat.label)+' ('+items.length+')</button>'
-        + '<span class="small muted">来源：'+esc(tabSource)+esc(tabState)+'</span>'
-        + '<span class="tab-move"><button class="btn secondary" data-move="-1" data-cat="'+esc(catId)+'" '+(idx===0?'disabled':'')+'>↑</button>'
-        + '<button class="btn secondary" data-move="1" data-cat="'+esc(catId)+'" '+(idx===order.length-1?'disabled':'')+'>↓</button></span>'
-        + '</div>'
-        + (collapsed ? '' : '<div class="tab-panel">'+body+'</div>')
-        + '</div>';
+    if(order.indexOf(state.activeCategory) < 0) state.activeCategory = order[0];
+    var catId = state.activeCategory;
+    var cat = CFG.categories.filter(function(c){ return c.id === catId; })[0];
+    if(!cat){ state.activeCategory = CFG.categories[0].id; catId = state.activeCategory; cat = CFG.categories[0]; }
+    // v3.2 横向标签 + 纵向产品列表：7 个分类一行横向排列（手机上可横向滑动），
+    // 标签栏只留分类名；点标签切换，下方单个纵向列表显示该分类的自选产品，
+    // 一次只显示一个分类。默认选中指数。分类排序（↑↓）保留在列表上方工具条。
+    var tabs = order.map(function(id){
+      var c2 = CFG.categories.filter(function(x){ return x.id === id; })[0];
+      if(!c2) return '';
+      return '<button class="btn price-tab' + (id === catId ? ' active' : ' secondary') + '" data-tab="'+esc(id)+'" role="tab" aria-selected="'+(id === catId ? 'true' : 'false')+'">'+esc(c2.label)+'</button>';
+    }).join('');
+    var items = list.filter(function(w){ return (w.category || categoryOf(w.symbol)) === catId; });
+    var rows = items.map(rowData);
+    if(favOnly) rows = rows.filter(function(r){ return r.watch.favorite; });
+    rows = FC.sortProducts(rows.map(function(r){ return { symbol:r.watch.symbol, name:r.name, price:r.price, change:r.change, _r:r }; }), settings.productSort)
+      .map(function(x){ return x._r; });
+    // 收藏置顶：先按收藏分两组再分别排序
+    var favs = rows.filter(function(r){ return r.watch.favorite; });
+    var rest = rows.filter(function(r){ return !r.watch.favorite; });
+    rows = favs.concat(rest);
+    var groupRows = {};
+    rows.forEach(function(r){
+      var g = (r.entry && r.entry.group) || '';
+      (groupRows[g] = groupRows[g] || []).push(r);
     });
-    wrap.innerHTML = html || '<p class="muted">自选为空。</p>';
-    wrap.querySelectorAll('.tab-toggle').forEach(function(b){
-      b.onclick = function(){
-        var s = getSettings(), id = b.getAttribute('data-cat');
-        var i = s.collapsedCategories.indexOf(id);
-        if(i >= 0) s.collapsedCategories.splice(i, 1); else s.collapsedCategories.push(id);
-        saveSettings(); renderPrices();
-      };
+    var body = '';
+    Object.keys(groupRows).forEach(function(g){
+      if(g) body += '<div class="small muted" style="margin-top:6px">— ' + esc(g) + ' —</div>';
+      body += groupRows[g].map(rowHtml).join('');
+    });
+    if(!rows.length) body = '<p class="muted small">' + (favOnly ? '本分类暂无收藏。' : '本分类暂无自选，点上方搜索添加产品。') + '</p>';
+    // 当前分类来源/状态（单行小字，数据来源必须标注）；外汇分类取实时汇率结果
+    var tabSource = cat.source, tabState = '';
+    if(catId === 'fx' && state.fx && state.fx.ok){
+      tabSource = state.fx.source;
+      var fxLbl = FC.freshnessLabel(state.fx.kind || 'fx', state.fx.sourceUpdatedAt);
+      if(state.fx.fallback && state.fx.kind === 'fx') fxLbl = '日更（备用）';
+      tabState = ' · ' + fxLbl;
+    }
+    var idx = order.indexOf(catId);
+    wrap.innerHTML = '<div class="price-tabbar" role="tablist">' + tabs + '</div>'
+      + '<div class="price-toolbar"><span class="small muted">来源：'+esc(tabSource)+esc(tabState)+'</span>'
+      + '<span class="tab-move"><button class="btn secondary" data-move="-1" '+(idx===0?'disabled':'')+'>↑</button>'
+      + '<button class="btn secondary" data-move="1" '+(idx===order.length-1?'disabled':'')+'>↓</button></span></div>'
+      + '<div class="price-list" role="tabpanel">' + body + '</div>';
+    wrap.querySelectorAll('[data-tab]').forEach(function(b){
+      b.onclick = function(){ state.activeCategory = b.getAttribute('data-tab'); renderPrices(); };
     });
     wrap.querySelectorAll('[data-move]').forEach(function(b){
       b.onclick = function(){
-        var s = getSettings(), id = b.getAttribute('data-cat'), d = Number(b.getAttribute('data-move'));
-        var i = s.categoryOrder.indexOf(id);
+        var s = getSettings(), d = Number(b.getAttribute('data-move'));
+        var i = s.categoryOrder.indexOf(catId);
         var j = i + d;
         if(i < 0 || j < 0 || j >= s.categoryOrder.length) return;
         var t = s.categoryOrder[i]; s.categoryOrder[i] = s.categoryOrder[j]; s.categoryOrder[j] = t;
@@ -344,7 +336,10 @@
         var stale = FC.isStale(state.markets.fetchedAt, CFG.freshness.crypto.maxAgeMs);
         if(stale){ excludedStale++; return; }
         if(typeof c.price_change_percentage_24h !== 'number'){ excludedNoChange++; return; }
-        items.push({ symbol:c.id, name:c.name, price:c.current_price, change:c.price_change_percentage_24h, category:'crypto', source:'CoinGecko' });
+        // v3.2：排行榜只显示中文名，不显示英文代码/缩写。CoinGecko 返回的是英文名
+        // （如 Bitcoin），优先用目录中文名（比特币）；无中文名时去掉括号英文与末尾代码。
+        var ce = catalogEntry(c.id);
+        items.push({ symbol:c.id, name:FC.chineseDisplayName(c.name, ce ? ce.nameZh : null), price:c.current_price, change:c.price_change_percentage_24h, category:'crypto', source:'CoinGecko' });
       });
     }
     // 外汇/贵金属有价但无涨跌幅，不进涨跌榜（计数说明）

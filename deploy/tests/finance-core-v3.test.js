@@ -205,5 +205,19 @@ eq('intraday 无时间=过期', FC.freshnessLabel('intraday', null), '过期');
 eq('intraday 阈值 36 小时', FC.staleThresholdMs('intraday'), 36 * 60 * 60 * 1000);
 eq('fx 仍为日更', FC.freshnessLabel('fx', new Date()), '日更');
 
+// 13. v3.2：排行榜只显示中文名（不显示英文代码/缩写）
+eq('中文名 比特币', FC.chineseDisplayName('Bitcoin', '比特币'), '比特币');
+eq('中文名 以太坊', FC.chineseDisplayName('Ethereum', '以太坊'), '以太坊');
+eq('中文名 索拉纳', FC.chineseDisplayName('Solana', '索拉纳'), '索拉纳');
+eq('中文名 贵州茅台', FC.chineseDisplayName('Kweichow Moutai', '贵州茅台'), '贵州茅台');
+eq('中文名 腾讯控股', FC.chineseDisplayName('Tencent Holdings', '腾讯控股'), '腾讯控股');
+eq('中文名 阿里巴巴去末尾代码', FC.chineseDisplayName('阿里巴巴 BABA', null), '阿里巴巴');
+eq('中文名 布伦特原油去括号', FC.chineseDisplayName('布伦特原油 ETF (BNO)', '布伦特原油 ETF (BNO)'), '布伦特原油');
+eq('中文名 美元指数去括号ETF', FC.chineseDisplayName('美元指数ETF (UUP)', null), '美元指数');
+eq('中文名 无中文名不编造', FC.chineseDisplayName('Dogecoin', null), 'Dogecoin');
+eq('中文名 德国DAX 不变', FC.chineseDisplayName('德国DAX', '德国DAX'), '德国DAX');
+eq('中文名 万科A 不变', FC.chineseDisplayName('万科A', '万科A'), '万科A');
+eq('中文名 空名为空', FC.chineseDisplayName(null, null), '');
+
 console.log('\n共 ' + (pass + fail) + ' 组，通过 ' + pass + '，失败 ' + fail);
 process.exit(fail ? 1 : 0);

@@ -218,3 +218,27 @@ README.md、CHECK.md、DETACHMENT-TEST.md。（测试服务器已停止，端口
   deploy/ 由打包脚本生成并同步，见第 17 节。
 - Binance 备用在用户浏览器所在地是否可用，待确认。
 - 详见 DETACHMENT-TEST.md v3.1 重测（逐项分级：已实现 / 部分实现 / 无法实现）。
+
+## 21. v3.2 测试（全部通过）
+
+- `node --check`：全部 JS 通过（finance-core.js、api.js、app.js、config.js、charts.js、utils.js）。
+- `node tests/finance-core.test.js`：36 组全过。
+- `node tests/finance-core-v3.test.js`：**118 组全过**（原 106 组 + v3.2 新增 12 组：
+  `chineseDisplayName`：比特币/以太坊/索拉纳/贵州茅台/腾讯控股、阿里巴巴去末尾代码、
+  布伦特原油去括号、美元指数去括号 ETF、无中文名不编造、德国 DAX/万科 A 不变、空名）。
+- `node tests/fx-fallback.test.js`：**25 组全过**（未改汇率逻辑，重跑确认）。
+- 旧 `.tab` / `.tab-head` / `.tab-panel` / `.tab-toggle` 类名与 `collapsedCategories`
+  在价格区的引用已无残留（grep 确认）；`collapsedCategories` 仅保留在
+  `finance-core.js` 默认设置与设置归一化里（旧备份兼容），不再驱动价格区展示。
+- 排行榜中文名抽查（Node 模拟 CoinGecko 英文名 + 目录中文名）：比特币、以太坊、
+  索拉纳、币安币、瑞波币、狗狗币、贵州茅台、腾讯控股、阿里巴巴、布伦特原油、
+  美元指数，全部正确。
+
+## 22. v3.2 未在本地验证的项
+
+- 浏览器端：横向标签的点按切换与横向滑动、排行榜中文名在真实页面上的显示、
+  搜索/收藏/排序在新版标签下的操作、TradingView widget 渲染、localStorage 持久化、
+  文件导入导出点击操作、浏览器通知弹出，均需真实浏览器确认（无浏览器实测环境）。
+- 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过；
+  deploy/ 由打包脚本生成并同步，见第 17 节。
+- 详见 DETACHMENT-TEST.md v3.2 重测（逐项分级：已实现 / 部分实现 / 无法实现）。

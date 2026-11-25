@@ -603,6 +603,23 @@
     return arr;
   }
 
+  // v3.2：排行榜只显示中文名，不显示英文代码/缩写。
+  // 规则：优先用目录中文名（nameZh）；没有中文名时，用已有名称去掉括号英文部分
+  // （如“布伦特原油 ETF (BNO)”→“布伦特原油”、“美元指数ETF (UUP)”→“美元指数”）
+  // 与末尾的英文代码（如“阿里巴巴 BABA”→“阿里巴巴”）；不编造中文名——
+  // 纯英文名且无中文名时原样保留（如 'Dogecoin'）。
+  function chineseDisplayName(name, nameZh) {
+    var base = (nameZh != null && String(nameZh).trim() !== '') ? String(nameZh) : String(name == null ? '' : name);
+    // 去掉括号及括号内英文：(BNO) / （BNO）
+    base = base.replace(/\s*[（(][^）)]*[）)]/g, '');
+    // 去掉末尾的 ETF 字样（“美元指数ETF”→“美元指数”）
+    base = base.replace(/\s*ETF\s*$/i, '');
+    // 去掉末尾空格分隔的纯 ASCII 代码（如“阿里巴巴 BABA”→“阿里巴巴”）；
+    // 紧贴的中文名不受影响（如“德国DAX”、“万科A”）
+    base = base.replace(/\s+[A-Za-z][A-Za-z0-9.\-]*$/, '');
+    return base.replace(/\s+/g, ' ').trim();
+  }
+
   var FinanceCore = {
     APP_NAME: APP_NAME,
     BACKUP_VERSION: BACKUP_VERSION,
@@ -633,6 +650,7 @@
     mergeBackup: mergeBackup,
     searchCatalog: searchCatalog,
     sortProducts: sortProducts,
+    chineseDisplayName: chineseDisplayName,
     holdingsToCSV: holdingsToCSV,
     holdingsFromCSV: holdingsFromCSV,
     watchlistToCSV: watchlistToCSV,

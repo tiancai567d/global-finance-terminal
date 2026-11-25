@@ -17,16 +17,15 @@ section h3{font-size:13px;margin:14px 0 6px;color:var(--muted)}
 .form input,.form select{flex:1;min-width:110px}
 #fx-result{font-size:18px;margin-top:10px}
 #alert-banner{background:#422006;border:1px solid #f59e0b;color:#fde68a;border-radius:8px;padding:10px;margin-bottom:0}
-/* v3.1：纵向标签页（极简，手机优先）— 分类名纵向排成一列全宽标签，
-   点标签，下方展开下拉列表（该分类的自选产品）；再点收起。
-   手机上全宽纵向排列；电脑上同样纵向排列（单列，不做左右分栏，避免两套布局）。 */
-.price-tabs{display:flex;flex-direction:column;gap:6px}
-.tab{border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface)}
-.tab-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:4px 6px}
-.tab-head .tab-toggle{flex:1;text-align:left;min-width:140px;font-weight:600}
-.tab.active{border-color:var(--accent)}
-.tab.active .tab-toggle{border-left:3px solid var(--accent)}
-.tab-panel{border-top:1px solid var(--border);padding:2px 8px}
+/* v3.2：横向标签 + 纵向产品列表（极简，手机优先）— 7 个分类一行横向排列，
+   标签栏只留分类名，手机上可横向滑动；点标签切换，下方单个纵向列表显示该分类
+   的自选产品，一次只显示一个分类。默认选中指数。 */
+.price-tabs{display:flex;flex-direction:column;gap:8px}
+.price-tabbar{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.price-tab{white-space:nowrap;flex-shrink:0}
+.price-tab.active{border-color:var(--accent)}
+.price-toolbar{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.price-list{padding:0 2px}
 .tab-move{display:flex;gap:4px;margin-left:auto}
 .tab-move .btn{padding:4px 8px}
 .price-row{cursor:pointer}
