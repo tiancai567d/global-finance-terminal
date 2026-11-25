@@ -1,37 +1,75 @@
-/* style.css — Global Finance Terminal 深色金融终端样式，手机优先 */
+/* style.css — Global Finance Terminal，XE 色系浅色样式，手机优先
+ *
+ * 配色来源：xe.com 官网真实 CSS（2026-11-25 抓取
+ * https://www.xe.com/_next/static/css/12761400ccbf3ffd.css ，
+ * 页面 https://www.xe.com/en-us/），取其设计 token 原值，未凭空编造：
+ *   XE 主蓝 --color-xe-primary-500:#0533ff（主按钮/链接/选中态）
+ *   XE 深蓝 --color-xe-primary-600:#0c37bd（按钮按下/悬停深色）
+ *   XE 浅蓝 --color-xe-primary-350:#4f83ff（悬停亮色）
+ *   XE 浅蓝底 --color-xe-primary-50:#e8efff（选中底色）
+ *   深藏青 #09104e（XE 导航/标题藏青，官网 CSS 中以 rgba(9,16,78,.6) 作次要文字）
+ *   深蓝 --color-blue-850:#010958
+ *   正文 --color-xe-neutral-900:#292a2c / 内容基色 #09090a
+ *   次要文字 --color-xe-neutral-700:#6c6d70
+ *   三级文字 --color-xe-neutral-600:#a6a8ab
+ *   分隔线 --color-xe-neutral-400:#edeff3
+ *   分区底 --color-xe-neutral-300:#f5f6f8
+ *   页面底 --color-xe-neutral-200:#f9fafb
+ *   涨 --color-green-400:#009256（只用于涨跌幅数字）
+ *   跌 --color-red-400:#d60009（只用于涨跌幅数字）
+ *   危险文字 --color-red-500:#910a09 / 浅红底 --color-red-50:#fff8f6 / 浅红边 #ffdad4
+ * 字体：系统字体（XE 默认栈回落到 -apple-system / Segoe UI / Roboto / Noto Sans）。
+ * 去 AI 感：白底扁平，无渐变、无玻璃拟态、无发光、无大圆角气泡卡、无 emoji 装饰；
+ * 圆角不超过 8px；1px 细分隔线；字号四档：标题 20 / 价格 20 / 正文 15 / 次要 12。
+ * 只覆盖 shared/css/base.css 的变量与组件，不改 base.css（其他项目仍用深色主题）。
+ */
 @import url("../../../shared/css/base.css");
-body{background:#0b0e14;color:#e8ecf3}
-header{position:sticky;top:0;z-index:10;background:rgba(11,14,20,.95);backdrop-filter:blur(6px);border-bottom:1px solid var(--border);padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-header h1{font-size:18px;margin:0}
+:root{
+  --bg:#ffffff; --bg2:#f9fafb; --surface:#ffffff; --surface2:#f5f6f8;
+  --border:#edeff3; --text:#09090a; --muted:#6c6d70; --muted2:#a6a8ab;
+  --accent:#0533ff; --accent2:#0533ff; --up:#009256; --down:#d60009;
+  --navy:#09104e; --navy-deep:#010958; --accent-dark:#0c37bd; --accent-light:#e8efff;
+  --line-strong:#bec0c3; --danger-text:#910a09; --danger-bg:#fff8f6; --danger-border:#ffdad4;
+  --radius:6px; --radius-sm:4px;
+}
+body{background:var(--bg);color:var(--text);font-size:15px}
+a{color:var(--accent)}
+header{position:sticky;top:0;z-index:10;background:#ffffff;border-bottom:1px solid var(--border);padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header h1{font-size:20px;margin:0;color:var(--navy)}
 header .sub{color:var(--muted);font-size:12px}
 main{max-width:1100px;margin:0 auto;padding:14px;display:grid;gap:14px}
-section{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px}
-section h2{font-size:16px;margin:0 0 10px}
+section{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px}
+section h2{font-size:16px;margin:0 0 10px;color:var(--navy)}
 section h3{font-size:13px;margin:14px 0 6px;color:var(--muted)}
 #tv-tape{padding:0;overflow:hidden}
 #featured{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
-.quote .price{font-size:20px;font-weight:700;margin:4px 0}
+.quote .price{font-size:20px;font-weight:700;margin:4px 0;color:var(--navy)}
 .row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--border)}
 .row:last-child{border-bottom:0}
 .form{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.form input,.form select{flex:1;min-width:110px}
-#fx-result{font-size:18px;margin-top:10px}
-#alert-banner{background:#422006;border:1px solid #f59e0b;color:#fde68a;border-radius:8px;padding:10px;margin-bottom:0}
-/* v3.2：横向标签 + 纵向产品列表（极简，手机优先）— 7 个分类一行横向排列，
-   标签栏只留分类名，手机上可横向滑动；点标签切换，下方单个纵向列表显示该分类
-   的自选产品，一次只显示一个分类。默认选中指数。 */
+.form input,.form select{flex:1;min-width:110px;background:#ffffff;border:1px solid var(--line-strong);border-radius:var(--radius-sm)}
+input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px}
+.btn{background:var(--accent);color:#ffffff;border:0;border-radius:var(--radius-sm);padding:8px 14px;font-weight:600}
+.btn:hover{background:var(--accent-dark)}
+.btn.secondary{background:#ffffff;color:var(--text);border:1px solid var(--line-strong)}
+.btn.secondary:hover{background:var(--surface2)}
+.btn.danger{background:transparent;color:var(--down);border:1px solid var(--down)}
+#fx-result{font-size:20px;margin-top:10px;color:var(--navy);font-weight:700}
+#alert-banner{background:var(--danger-bg);border:1px solid var(--danger-border);color:var(--danger-text);border-radius:var(--radius);padding:10px;margin-bottom:0}
+/* v3.2 横向标签 + 纵向产品列表；v3.3 改为 XE 扁平下划线标签（无胶囊、无边框按钮感） */
 .price-tabs{display:flex;flex-direction:column;gap:8px}
-.price-tabbar{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
-.price-tab{white-space:nowrap;flex-shrink:0}
-.price-tab.active{border-color:var(--accent)}
+.price-tabbar{display:flex;gap:0;overflow-x:auto;padding-bottom:0;border-bottom:1px solid var(--border);-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.price-tabbar .price-tab{white-space:nowrap;flex-shrink:0;background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--muted);padding:8px 2px;margin-right:16px;font-weight:600;box-shadow:none}
+.price-tabbar .price-tab:hover{background:transparent;color:var(--text)}
+.price-tabbar .price-tab.active{color:var(--accent);border-bottom-color:var(--accent);background:transparent}
 .price-toolbar{display:flex;gap:8px;align-items:center;justify-content:space-between}
 .price-list{padding:0 2px}
 .tab-move{display:flex;gap:4px;margin-left:auto}
 .tab-move .btn{padding:4px 8px}
 .price-row{cursor:pointer}
 .price-row:hover{background:var(--surface2)}
-.star{background:transparent;border:0;color:var(--accent2);font-size:16px;padding:0 2px}
-#detail-price{font-size:24px;font-weight:700}
+.star{background:transparent;border:0;color:var(--accent);font-size:16px;padding:0 2px}
+#detail-price{font-size:20px;font-weight:700;color:var(--navy)}
 #detail-ranges .btn{padding:6px 10px}
 @media (max-width:480px){
   .row{gap:6px}
@@ -40,5 +78,4 @@ section h3{font-size:13px;margin:14px 0 6px;color:var(--muted)}
 footer{max-width:1100px;margin:0 auto;padding:0 14px 30px;color:var(--muted);font-size:12px}
 @media (min-width:768px){
   #featured{grid-template-columns:repeat(4,1fr)}
-  header h1{font-size:20px}
 }

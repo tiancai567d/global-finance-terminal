@@ -242,3 +242,27 @@ README.md、CHECK.md、DETACHMENT-TEST.md。（测试服务器已停止，端口
 - 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过；
   deploy/ 由打包脚本生成并同步，见第 17 节。
 - 详见 DETACHMENT-TEST.md v3.2 重测（逐项分级：已实现 / 部分实现 / 无法实现）。
+
+## 23. v3.3 视觉重做（XE 色系，去 AI 感）
+
+- 配色实测来源：2026-11-25 抓 https://www.xe.com/en-us/ 及其样式表
+  `/_next/static/css/12761400ccbf3ffd.css`，取设计 token 原值：XE 主蓝 #0533ff
+  （--color-xe-primary-500，出现 27 次）、深藏青 #09104e、深蓝 #010958、
+  正文 #09090a、次要文字 #6c6d70、分隔线 #edeff3、分区底 #f5f6f8、
+  涨 #009256、跌 #d60009。色值与来源写进 `style.css` 顶部注释。
+- 改动：只改 `assets/css/style.css`（白底浅色、:root 覆盖 base.css 深色变量、
+  扁平按钮/标签/输入、圆角 ≤8px、字号四档）与 `index.html` 4 处标题文案
+  （去掉 ①②③④ 编号）；不改任何 JS 逻辑、数据结构、存储键名、备份格式；
+  `shared/css/base.css` 未动。
+- 检查：`style.css` 无渐变/毛玻璃/阴影/深色值残留（grep 确认，仅剩
+  `box-shadow:none` 一处显式清零）；`node --check` 全部 JS 通过；
+  测试 finance-core 36 组、finance-core-v3 118 组、fx-fallback 25 组全过；
+  本地 http.server 全部文件 200。
+
+## 24. v3.3 未在本地验证的项
+
+- 浏览器端：XE 色系浅色界面的真实渲染效果（白底对比、蓝按钮、标签下划线、
+  手机端横向标签滑动）未在真实浏览器验证，需 Tom 打开页面确认。
+- 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过；
+  deploy/ 由打包脚本生成并同步，见第 17 节。
+- 详见 DETACHMENT-TEST.md v3.3 重测。

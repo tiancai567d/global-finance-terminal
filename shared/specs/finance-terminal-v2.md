@@ -280,3 +280,51 @@ JSON/CSV 文件中；部署只需静态文件托管，无后端、无数据库�
   3. **不编造中文名**：纯英文名且无中文名时原样保留（如 `Dogecoin`）。
   紧贴的中文名不受影响（如“德国DAX”、“万科A”保持不变）。
 - 只改排行榜的显示；实时价格列表的显示逻辑不变（仍显示名称 + 代码）。
+
+## 12. v3.3 变更（2026-11-25，视觉重做，便携版先行；Space 版未同步，需另行对齐）
+
+### 12.1 目标：去 AI 感，按 XE 色系设计
+
+- 用户原话：“不要有太强和Ai感，界面按照Xe色系设计。”即现在的深色终端风一看就
+  是 AI 生成的通用样子，改成像 XE.com（xe.com）那样真实专业产品的样子。
+- **只改视觉，不改功能/数据/结构**：只改 `assets/css/style.css` 与 `index.html`
+  的 4 处标题文案（去掉 ①②③④ 编号）；不改任何 JS 逻辑、数据结构、存储键名、
+  备份格式；横向标签 + 纵向列表、排行榜中文名、汇率、持仓、预警、详情页全部不变。
+
+### 12.2 配色：从 xe.com 官网 CSS 实测提取（非凭空编造）
+
+- 抓取时间 2026-11-25，页面 https://www.xe.com/en-us/ ，样式表
+  https://www.xe.com/_next/static/css/12761400ccbf3ffd.css ，
+  取其中设计 token 原值，写进 `style.css` 顶部注释：
+  | 用途 | 色值 | 来源 token |
+  |---|---|---|
+  | XE 主蓝（主按钮/链接/选中态） | #0533ff | --color-xe-primary-500 |
+  | 按钮按下/悬停深色 | #0c37bd | --color-xe-primary-600 |
+  | 悬停亮色 | #4f83ff | --color-xe-primary-350 |
+  | 浅蓝底 | #e8efff | --color-xe-primary-50 |
+  | 深藏青（标题/导航） | #09104e | 官网 CSS 中 rgba(9,16,78,.6) 作次要文字 |
+  | 深蓝 | #010958 | --color-blue-850 |
+  | 正文 | #09090a | --atlas-content-base |
+  | 次要文字 | #6c6d70 | --color-xe-neutral-700 |
+  | 三级文字 | #a6a8ab | --color-xe-neutral-600 |
+  | 分隔线 | #edeff3 | --color-xe-neutral-400 |
+  | 分区底 | #f5f6f8 | --color-xe-neutral-300 |
+  | 页面底 | #f9fafb | --color-xe-neutral-200 |
+  | 涨（只用于涨跌幅数字） | #009256 | --color-green-400 |
+  | 跌（只用于涨跌幅数字） | #d60009 | --color-red-400 |
+  | 危险文字/浅红底/浅红边 | #910a09 / #fff8f6 / #ffdad4 | --color-red-500 / --color-red-50 / --color-red-100 |
+- 字体：系统字体（XE 默认栈回落到 -apple-system / Segoe UI / Roboto / Noto Sans，
+  与 `base.css` 的系统字体栈一致）。
+
+### 12.3 去 AI 感的具体规则
+
+- 浅色：白底 + 浅灰分区（#f5f6f8），不再是深色终端风；不改 `shared/css/base.css`
+  （其他项目仍用深色主题），只在便携版 `style.css` 里用 `:root` 覆盖变量。
+- 扁平克制：无紫蓝渐变、无玻璃拟态（去掉 header 的 backdrop-filter 毛玻璃）、
+  无发光/阴影、无大圆角气泡卡、无 emoji 装饰、无居中堆叠的营销式标题。
+- 圆角不超过 8px（区块 6px、按钮/输入 4px）；1px 细分隔线 #edeff3。
+- 主按钮 XE 蓝底白字（#0533ff），悬停 #0c37bd；次按钮白底 + #bec0c3 细边框。
+- 横向标签改为 XE 扁平下划线样式：未选中灰字、无边框；选中 XE 蓝字 + 2px 下划线
+  （覆盖 app.js 生成的 `btn price-tab` 按钮样式，纯 CSS 覆盖，不改 JS）。
+- 涨绿色、跌红色只用于涨跌幅数字，不做大面积色块；预警横幅改为浅红底 + 深红字。
+- 字号收敛为四档：标题 20px、价格 20px、正文 15px、次要文字 12px。
