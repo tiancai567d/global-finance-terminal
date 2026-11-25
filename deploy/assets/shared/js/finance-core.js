@@ -23,7 +23,8 @@
     collapsedCategories: ['us-stock', 'cn-stock', 'hk-stock'],
     categoryOrder: ['index', 'fx', 'us-stock', 'cn-stock', 'hk-stock', 'crypto', 'metal'],
     productSort: 'change',
-    favoritesOnly: false
+    favoritesOnly: false,
+    activeCategory: 'index'
   };
 
   // 符号命名空间映射表（规范 v2 §6）：便携版 symbol ↔ Space 版 symbol。
@@ -279,9 +280,45 @@
       collapsedCategories: Array.isArray(s && s.collapsedCategories) ? s.collapsedCategories.slice() : d.collapsedCategories.slice(),
       categoryOrder: Array.isArray(s && s.categoryOrder) ? s.categoryOrder.slice() : d.categoryOrder.slice(),
       productSort: (s && (s.productSort === 'name' || s.productSort === 'price' || s.productSort === 'change')) ? s.productSort : d.productSort,
-      favoritesOnly: !!(s && s.favoritesOnly)
+      favoritesOnly: !!(s && s.favoritesOnly),
+      activeCategory: (s && (CATEGORIES.indexOf(s.activeCategory) >= 0 || s.activeCategory === 'other')) ? s.activeCategory : d.activeCategory
     };
     return out;
+  }
+
+  /* 自选读取（供 app.js getWatchlist 用；纯函数，可测）：
+     hasKey=false（键从未存在）→ 返回种子默认，seed=true，调用方应写回；
+     键存在但 raw 读不出（损坏）→ 返回 [] 且 seed=false，调用方绝不写回，
+     损坏原值保留待恢复；其余情况归一化返回，旧版字符串/对象都带过来。 */
+  function loadWatchlist(raw, hasKey, defaultWatchlist) {
+    if (!hasKey) {
+      var seed = (Array.isArray(defaultWatchlist) ? defaultWatchlist : []).map(function (w, i) { return normalizeWatchlistEntry(w, i); }).filter(function (w) { return !!w; });
+      return { list: seed, seed: true };
+    }
+    if (raw === null || raw === undefined) return { list: [], seed: false };
+    var list = (Array.isArray(raw) ? raw : []).map(function (w, i) { return normalizeWatchlistEntry(w, i); }).filter(function (w) { return !!w; });
+    return { list: list, seed: false };
+  }
+
+  /* 自选有效分类：已存 category 优先（须为 7 个已知分类之一），其次查目录，
+     都没有则归入 'other'（目录外），永不静默丢弃。 */
+  function effectiveWatchlistCategory(entry, catalogEntry) {
+    if (entry && typeof entry.category === 'string' && CATEGORIES.indexOf(entry.category) >= 0) return entry.category;
+    if (catalogEntry && CATEGORIES.indexOf(catalogEntry.assetClass) >= 0) return catalogEntry.assetClass;
+    return 'other';
+  }
+
+  /* 自选按有效分类分组（含 'other' 桶；目录外产品保留在 other 里显示）。 */
+  function groupWatchlistByCategory(watchlist, catalogBySymbol) {
+    var groups = {};
+    (Array.isArray(watchlist) ? watchlist : []).forEach(function (w) {
+      var e = normalizeWatchlistEntry(w, 0);
+      if (!e) return;
+      var ce = catalogBySymbol ? catalogBySymbol[e.symbol] : null;
+      var cat = effectiveWatchlistCategory(e, ce);
+      (groups[cat] = groups[cat] || []).push(e);
+    });
+    return groups;
   }
 
   function validateBackup(json) {
@@ -1014,6 +1051,9 @@
     normalizeWatchlistEntry: normalizeWatchlistEntry,
     normalizeAlertEntry: normalizeAlertEntry,
     normalizeSettings: normalizeSettings,
+    loadWatchlist: loadWatchlist,
+    effectiveWatchlistCategory: effectiveWatchlistCategory,
+    groupWatchlistByCategory: groupWatchlistByCategory,
     alertStatusFromLegacy: alertStatusFromLegacy,
     mergeBackup: mergeBackup,
     searchCatalog: searchCatalog,

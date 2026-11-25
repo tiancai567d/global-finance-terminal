@@ -35,15 +35,13 @@
   function saveSettings(){ U.store.set(CFG.storageKeys.settings, getSettings()); }
 
   /* ---------- 数据读取（归一化，不删除旧数据） ---------- */
+  // 自选读取：种子默认只在键从未存在时写一次；键存在但读不出（损坏）时返回 []
+  // 且不写回，损坏原值保留待恢复（见 FinanceCore.loadWatchlist）。
   function getWatchlist(){
-    var raw = U.store.get(CFG.storageKeys.watchlist, null);
-    if(raw === null){
-      var d = CFG.defaultWatchlist.map(function(w,i){ return { symbol:w.symbol, category:w.category, favorite:!!w.favorite, order:(w.order!==undefined?w.order:i) }; });
-      U.store.set(CFG.storageKeys.watchlist, d);
-      return d;
-    }
-    var list = (Array.isArray(raw) ? raw : []).map(function(w,i){ return FC.normalizeWatchlistEntry(w, i); }).filter(function(w){ return !!w; });
-    return list;
+    var key = CFG.storageKeys.watchlist;
+    var r = FC.loadWatchlist(U.store.get(key, null), U.store.has(key), CFG.defaultWatchlist);
+    if(r.seed) U.store.set(key, r.list);
+    return r.list;
   }
   function saveWatchlist(list){ U.store.set(CFG.storageKeys.watchlist, list); }
   function getHoldings(){
@@ -315,21 +313,25 @@
     var settings = getSettings();
     var list = getWatchlist();
     var favOnly = !!settings.favoritesOnly;
+    // 自选按有效分类分组：目录外/分类未知的产品归入 'other'（显示为“其他”标签），
+    // 永不静默丢弃。当前选中分类会持久化到设置里，重载后恢复，不再每次回到指数。
+    var groups = FC.groupWatchlistByCategory(list, state.catalogBySymbol);
+    var hasOther = !!(groups.other && groups.other.length);
     var order = settings.categoryOrder.slice();
     CFG.categories.forEach(function(c){ if(order.indexOf(c.id) < 0) order.push(c.id); });
-    if(order.indexOf(state.activeCategory) < 0) state.activeCategory = order[0];
+    if(hasOther && order.indexOf('other') < 0) order.push('other');
+    if(order.indexOf(state.activeCategory) < 0 || (state.activeCategory === 'other' && !hasOther)) state.activeCategory = order[0];
     var catId = state.activeCategory;
     var cat = CFG.categories.filter(function(c){ return c.id === catId; })[0];
-    if(!cat){ state.activeCategory = CFG.categories[0].id; catId = state.activeCategory; cat = CFG.categories[0]; }
     // v3.2 横向标签 + 纵向产品列表：7 个分类一行横向排列（手机上可横向滑动），
     // 标签栏只留分类名；点标签切换，下方单个纵向列表显示该分类的自选产品，
     // 一次只显示一个分类。默认选中指数。分类排序（↑↓）保留在列表上方工具条。
     var tabs = order.map(function(id){
-      var c2 = CFG.categories.filter(function(x){ return x.id === id; })[0];
-      if(!c2) return '';
-      return '<button class="btn price-tab' + (id === catId ? ' active' : ' secondary') + '" data-tab="'+esc(id)+'" role="tab" aria-selected="'+(id === catId ? 'true' : 'false')+'">'+esc(c2.label)+'</button>';
+      var label = id === 'other' ? '其他' : (CFG.categories.filter(function(x){ return x.id === id; })[0] || {}).label;
+      if(!label) return '';
+      return '<button class="btn price-tab' + (id === catId ? ' active' : ' secondary') + '" data-tab="'+esc(id)+'" role="tab" aria-selected="'+(id === catId ? 'true' : 'false')+'">'+esc(label)+'</button>';
     }).join('');
-    var items = list.filter(function(w){ return (w.category || categoryOf(w.symbol)) === catId; });
+    var items = groups[catId] || [];
     var rows = items.map(rowData);
     if(favOnly) rows = rows.filter(function(r){ return r.watch.favorite; });
     rows = FC.sortProducts(rows.map(function(r){ return { symbol:r.watch.symbol, name:r.name, price:r.price, change:r.change, _r:r }; }), settings.productSort)
@@ -349,8 +351,9 @@
       body += groupRows[g].map(rowHtml).join('');
     });
     if(!rows.length) body = '<p class="muted small">' + (favOnly ? '本分类暂无收藏。' : '本分类暂无自选，点上方搜索添加产品。') + '</p>';
-    // 当前分类来源/状态（单行小字，数据来源必须标注）；外汇分类取实时汇率结果
-    var tabSource = cat.source, tabState = '';
+    // 当前分类来源/状态（单行小字，数据来源必须标注）；外汇分类取实时汇率结果；
+    // “其他”分类无固定来源，标注目录外（原名保留）。
+    var tabSource = cat ? cat.source : '目录外产品（原名保留）', tabState = '';
     if(catId === 'fx' && state.fx && state.fx.ok){
       tabSource = state.fx.source;
       var fxLbl = FC.freshnessLabel(state.fx.kind || 'fx', state.fx.sourceUpdatedAt);
@@ -358,13 +361,18 @@
       tabState = ' · ' + fxLbl;
     }
     var idx = order.indexOf(catId);
+    var noMove = catId === 'other' || idx < 0;
     wrap.innerHTML = '<div class="price-tabbar" role="tablist">' + tabs + '</div>'
       + '<div class="price-toolbar"><span class="small muted">来源：'+esc(tabSource)+esc(tabState)+'</span>'
-      + '<span class="tab-move"><button class="btn secondary" data-move="-1" '+(idx===0?'disabled':'')+'>↑</button>'
-      + '<button class="btn secondary" data-move="1" '+(idx===order.length-1?'disabled':'')+'>↓</button></span></div>'
+      + '<span class="tab-move"><button class="btn secondary" data-move="-1" '+((noMove || idx===0)?'disabled':'')+'>↑</button>'
+      + '<button class="btn secondary" data-move="1" '+((noMove || idx===order.length-1)?'disabled':'')+'>↓</button></span></div>'
       + '<div class="price-list" role="tabpanel">' + body + '</div>';
     wrap.querySelectorAll('[data-tab]').forEach(function(b){
-      b.onclick = function(){ state.activeCategory = b.getAttribute('data-tab'); renderPrices(); };
+      b.onclick = function(){
+        state.activeCategory = b.getAttribute('data-tab');
+        var s = getSettings(); s.activeCategory = state.activeCategory; saveSettings();
+        renderPrices();
+      };
     });
     wrap.querySelectorAll('[data-move]').forEach(function(b){
       b.onclick = function(){
@@ -414,7 +422,7 @@
     var star = r.watch.favorite ? '★' : '☆';
     return '<div class="row price-row" data-open="'+esc(r.watch.symbol)+'" style="cursor:pointer">'
       + '<span><button class="btn secondary star" data-fav="'+esc(r.watch.symbol)+'">'+star+'</button> '
-      + esc(r.name) + ' <span class="small muted">'+esc(r.code)+'</span></span>'
+      + esc(r.name) + ' <span class="small muted">'+esc(r.code)+'</span>' + (r.entry ? '' : ' <span class="small muted">目录外</span>') + '</span>'
       + '<span>'+priceHtml+'</span><span>'+changeHtml+'</span>'
       + '<button class="btn danger" data-del="'+esc(r.watch.symbol)+'">删除</button></div>';
   }
@@ -931,6 +939,8 @@
 
   async function init(){
     state.settings = loadSettings();
+    // 恢复上次打开的分类标签（持久化在设置里；非法值由 normalizeSettings 兜底为指数）
+    state.activeCategory = getSettings().activeCategory || 'index';
     state.auto = !!state.settings.autoRefresh;
     var okCatalog = await loadCatalog();
     if(!okCatalog){

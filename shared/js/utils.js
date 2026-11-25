@@ -32,14 +32,28 @@
     var res=await fetchWithTimeout(url, ms);
     return res.json();
   }
+  // localStorage 封装：localStorage 不可用（隐私模式/file 协议等）时用内存兜底，
+  // 保证本次会话内写入可读；has() 区分“键不存在”与“键存在但解析失败”，
+  // 调用方据此决定是否写入种子默认（损坏的已存数据绝不能被种子覆盖）。
+  var memStore={};
   var store={
     get:function(key, fallback){
-      try{ var raw=localStorage.getItem(key); return raw===null?fallback:JSON.parse(raw); }
-      catch(e){ return fallback; }
+      var raw=null;
+      try{ raw=localStorage.getItem(key); }catch(e){ raw=null; }
+      if(raw===null && Object.prototype.hasOwnProperty.call(memStore, key)) raw=memStore[key];
+      if(raw===null) return fallback;
+      try{ return JSON.parse(raw); }catch(e){ return fallback; }
     },
     set:function(key, value){
-      try{ localStorage.setItem(key, JSON.stringify(value)); return true; }
-      catch(e){ return false; }
+      var raw;
+      try{ raw=JSON.stringify(value); }catch(e){ return false; }
+      memStore[key]=raw;
+      try{ localStorage.setItem(key, raw); }catch(e){ /* 内存兜底已存，本次会话可用 */ }
+      return true;
+    },
+    has:function(key){
+      try{ if(localStorage.getItem(key)!==null) return true; }catch(e){ /* 查内存兜底 */ }
+      return Object.prototype.hasOwnProperty.call(memStore, key);
     }
   };
   window.SharedUtils={formatNumber:formatNumber,formatPct:formatPct,formatLocalTime:formatLocalTime,formatClock:formatClock,fetchWithTimeout:fetchWithTimeout,fetchJSON:fetchJSON,store:store};

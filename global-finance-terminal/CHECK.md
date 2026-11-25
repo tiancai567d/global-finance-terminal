@@ -336,3 +336,36 @@ README.md、CHECK.md、DETACHMENT-TEST.md。（测试服务器已停止，端口
 - 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过；
   deploy/ 由打包脚本生成并同步，见第 17 节。
 - 详见 DETACHMENT-TEST.md v3.5 重测。
+
+## 29. v3.5-fix 自选更新后消失（2026-11-25，用户反馈）
+
+- 根因（jsdom 端到端复现，真实 app.js + 真实目录，脚本 /tmp/gft-repro/repro.js）：
+  A. 主因：当前选中分类只存在内存 `state.activeCategory`（app.js:12），从不持久化；
+  每次重载都回到“指数”标签，用户加在其它分类的产品看似消失（存储里其实还在，
+  复现：加 TSLA + 300750.SZ 后重载，存储 15 条都在，默认页看不到特斯拉/宁德时代）。
+  B. `renderPrices` 按 `(w.category || categoryOf(symbol)) === catId` 过滤；分类为空且
+  不在当前目录里的产品 7 个标签都匹配不上，被静默丢弃（复现：OLD-CODE-XYZ 在任意
+  标签页都不可见）。
+  C. 存储 JSON 损坏时 `store.get` 吞掉解析错误返回 null，`getWatchlist` 误判为“从未
+  存过”而写入种子默认，覆盖用户数据（复现：损坏值被改写为 13 条种子默认）。
+  D. localStorage 不可用时 `set` 静默失败，每次加载都重新种子。
+- 修复（只改便携版与共享文件；未碰 Space、Xe 视觉、汇率/持仓/预警/排行逻辑）：
+  - `shared/js/utils.js`：store 加内存兜底（localStorage 不可用时本次会话内可读写）
+    与 `has(key)`（区分“键不存在”与“键存在但解析失败”）。
+  - `shared/js/finance-core.js`：新增 `loadWatchlist(raw, hasKey, defaults)`（种子只在
+    键不存在时返回、损坏时返回 [] 且不写回）、`effectiveWatchlistCategory` 与
+    `groupWatchlistByCategory`（已存分类优先、其次查目录、都没有进 'other' 桶，永不
+    丢弃）；`normalizeSettings` 新增 `activeCategory`（合法值保留，非法兜底指数）。
+  - `assets/js/app.js`：`getWatchlist` 走 `loadWatchlist`；`renderPrices` 按分组渲染，
+    有目录外产品时多出“其他”标签（行内标“目录外”，来源行标注目录外产品原名保留），
+    切换标签时把 `activeCategory` 存入设置，`init` 时恢复；“其他”标签不可排序移动。
+- 验证：`node --check` 全部 JS 通过；新回归 `tests/watchlist-persist.test.js` **28 组
+  全过**（种子只写一次、添加→模拟更新→读回仍在、损坏存储不被覆盖、v1 字符串迁移、
+  目录外产品进 other、已存分类优先、activeCategory 持久化、localStorage 不可用兜底）；
+  现有测试重跑全过：finance-core 36 组、finance-core-v3 153 组、fx-fallback 25 组、
+  yahoo-quotes 9 组、converter 50 组；jsdom 端到端重跑修复后代码：重载后恢复美股标签
+  特斯拉可见、“其他”标签含 OLD-CODE-XYZ 且标目录外、损坏原值保留未被改写。
+- 本地 http.server：8 个文件全部 200（含新增 tests/watchlist-persist.test.js）。
+- 未验证：真实浏览器里的标签恢复与“其他”标签点按（jsdom 已验逻辑，需 Tom 在页面上确认）。
+- 另注意：localStorage 按源（域名+端口）隔离——若用不同地址/端口打开页面，自选互不
+  可见，看起来也像“消失”，这是浏览器机制不是 bug；请固定用同一个部署地址打开。
