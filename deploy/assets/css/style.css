@@ -55,6 +55,10 @@ input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px}
 .btn.secondary:hover{background:var(--surface2)}
 .btn.danger{background:transparent;color:var(--down);border:1px solid var(--down)}
 #fx-result{font-size:20px;margin-top:10px;color:var(--navy);font-weight:700}
+/* v3.5 兑换货币选择器：搜索框 + 下拉框纵向一组，XE 扁平样式 */
+.fx-picker{display:flex;flex-direction:column;gap:4px;flex:1;min-width:140px}
+.fx-picker input,.fx-picker select{width:100%}
+.fx-picker input{font-size:13px;color:var(--muted)}
 #alert-banner{background:var(--danger-bg);border:1px solid var(--danger-border);color:var(--danger-text);border-radius:var(--radius);padding:10px;margin-bottom:0}
 /* v3.2 横向标签 + 纵向产品列表；v3.3 改为 XE 扁平下划线标签（无胶囊、无边框按钮感） */
 .price-tabs{display:flex;flex-direction:column;gap:8px}

@@ -19,14 +19,17 @@
 global-finance-terminal/
   index.html                 结构（只含结构与挂载点，不含业务数据）
   assets/
-    css/style.css            深色金融终端样式，手机优先
+    css/style.css            XE 色系浅色样式（v3.3），手机优先
     js/config.js             所有币种 / 标的 / API 端点 / 过期规则 / 7 分类集中配置
     js/api.js                数据接口层：每个来源一个函数，带超时与失败处理
     js/app.js                业务逻辑：兑换 / 7 分类价格 / 详情页 / 持仓 / 预警 / 排行 / 备份
     js/charts.js             TradingView widget 封装（默认无指标，MA/RSI/MACD 可选）
     data/symbols.json        产品目录副本（与 ../shared/data/symbols.json 内容一致，部署打包用；v3.4 共 258 条）
   tests/finance-core.test.js Node 单元测试（36 组）
-  tests/finance-core-v3.test.js Node 单元测试 v3（75 组：搜索/排序/迁移/映射/去重）
+  tests/finance-core-v3.test.js Node 单元测试 v3（153 组：搜索/排序/迁移/映射/去重/排行）
+  tests/fx-fallback.test.js   Node 单元测试：汇率回落链（25 组，LIVE_FX=1 实网）
+  tests/yahoo-quotes.test.js  Node 单元测试：Yahoo 排行价（9 组，LIVE_YAHOO=1 实网 15 组）
+  tests/converter.test.js     Node 单元测试 v3.5：兑换货币搜索 / 含加密换算 / 离线缓存（50 组，LIVE_CONVERTER=1 实网）
   docs/DESIGN-v3.md          v3 设计方案（已确认）
   README.md                  本文件
   CHECK.md                   本地自查记录
@@ -43,7 +46,12 @@ global-finance-terminal/
 ## v3 用法（首页顺序）
 
 1. **① 金融产品兑换**（核心）：金额 + 货币对换算，来源 Yahoo Finance（刷新后更新；
-   备用 Frankfurter/ECB / er-api，日更并如实标注“日更（备用）”）。
+   备用 Frankfurter/ECB / er-api，日更并如实标注“日更（备用）”）。v3.5：两个货币
+   选择器各带搜索框，可按中文全名、代码、英文名或拼音模糊搜索全球货币（含 12 种
+   加密货币，如“meiyuan”→美元、“taizhu”→泰铢、“bjtb”→比特币）；法币覆盖
+   er-api 全表 166 种，加密↔法币经美元中转；只显示当下有价的货币。离线时自动用
+   缓存汇率兑换（结果标“约”，并标注缓存时间；缓存超过 7 天提示“缓存较旧”）；
+   无缓存又无网时显示“暂无缓存汇率，请联网后重试”，不编造汇率。
 2. **② 实时价格**（7 分类横向标签 + 纵向产品列表，v3.2）：指数 / 外汇 / 美股 / 中国股票 /
    香港股票 / 加密货币 / 贵金属。分类名一行横向排列（手机上可横向滑动），点标签切换，
    下方单个纵向列表显示该分类的自选产品，一次只显示一个分类；默认选中指数。
@@ -205,7 +213,7 @@ python3 -m http.server 8000
 - `GFT v3.1: FX refresh-on-update + vertical tabs`
 - `GFT v3.2: horizontal tabs + Chinese-only leaderboard names`
 - `GFT v3.3: XE color scheme, de-AI look`
-- `GFT v3.4: fuzzy search + bigger catalog + full rankings`（本版）
+- `GFT v3.5: converter search + offline FX cache`（本版）
 
 尚未推 GitHub（本机未登录 GitHub，无远程仓库），推送步骤见 `projects/README.md`。
 不增加付费 API，不产生服务器费用。

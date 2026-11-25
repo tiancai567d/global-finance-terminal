@@ -659,6 +659,335 @@
     return base.replace(/\s+/g, ' ').trim();
   }
 
+  /* 8. 兑换区：全球货币（含加密货币）与离线缓存（v3.5） */
+
+  // 法币中文名表：以 open.er-api.com 全表（166 种，2026-11-25 实测）为准。
+  // 格式 [中文全名, 英文名, 拼音]；中文名拿不准的生僻货币 zh 为 null，
+  // 显示时用英文名 + 代码，不编造中文名（如 CLF）。
+  var CURRENCY_NAMES = {
+    'AED': ['阿联酋迪拉姆', 'UAE Dirham', 'a lian qiu di la mu'],
+    'AFN': ['阿富汗尼', 'Afghani', 'a fu han ni'],
+    'ALL': ['阿尔巴尼亚列克', 'Albanian Lek', 'a er ba ni ya lie ke'],
+    'AMD': ['亚美尼亚德拉姆', 'Armenian Dram', 'ya mei ni ya de la mu'],
+    'ANG': ['荷属安的列斯盾', 'Netherlands Antillean Guilder', 'he shu an de lie si dun'],
+    'AOA': ['安哥拉宽扎', 'Angolan Kwanza', 'an ge la kuan zha'],
+    'ARS': ['阿根廷比索', 'Argentine Peso', 'a gen ting bi suo'],
+    'AUD': ['澳大利亚元', 'Australian Dollar', 'ao da li ya yuan'],
+    'AWG': ['阿鲁巴弗罗林', 'Aruban Florin', 'a lu ba fu luo lin'],
+    'AZN': ['阿塞拜疆马纳特', 'Azerbaijani Manat', 'a sai bai jiang ma na te'],
+    'BAM': ['波斯尼亚和黑塞哥维那可兑换马克', 'Bosnia-Herzegovina Convertible Mark', 'bo si ni ya he hei sai ge wei na ke dui huan ma ke'],
+    'BBD': ['巴巴多斯元', 'Barbadian Dollar', 'ba ba duo si yuan'],
+    'BDT': ['孟加拉塔卡', 'Bangladeshi Taka', 'meng jia la ta ka'],
+    'BGN': ['保加利亚列弗', 'Bulgarian Lev', 'bao jia li ya lie fu'],
+    'BHD': ['巴林第纳尔', 'Bahraini Dinar', 'ba lin di na er'],
+    'BIF': ['布隆迪法郎', 'Burundian Franc', 'bu long di fa lang'],
+    'BMD': ['百慕大元', 'Bermudan Dollar', 'bai mu da yuan'],
+    'BND': ['文莱元', 'Brunei Dollar', 'wen lai yuan'],
+    'BOB': ['玻利维亚诺', 'Bolivian Boliviano', 'bo li wei ya nuo'],
+    'BRL': ['巴西雷亚尔', 'Brazilian Real', 'ba xi lei ya er'],
+    'BSD': ['巴哈马元', 'Bahamian Dollar', 'ba ha ma yuan'],
+    'BTN': ['不丹努尔特鲁姆', 'Bhutanese Ngultrum', 'bu dan nu er te lu mu'],
+    'BWP': ['博茨瓦纳普拉', 'Botswana Pula', 'bo ci wa na pu la'],
+    'BYN': ['白俄罗斯卢布', 'Belarusian Ruble', 'bai e luo si lu bu'],
+    'BZD': ['伯利兹元', 'Belize Dollar', 'bo li zi yuan'],
+    'CAD': ['加拿大元', 'Canadian Dollar', 'jia na da yuan'],
+    'CDF': ['刚果法郎', 'Congolese Franc', 'gang guo fa lang'],
+    'CHF': ['瑞士法郎', 'Swiss Franc', 'rui shi fa lang'],
+    'CLF': [null, 'Chilean Unit of Account', ''],
+    'CLP': ['智利比索', 'Chilean Peso', 'zhi li bi suo'],
+    'CNH': ['离岸人民币', 'Chinese Yuan (Offshore)', 'li an ren min bi'],
+    'CNY': ['人民币', 'Chinese Yuan', 'ren min bi'],
+    'COP': ['哥伦比亚比索', 'Colombian Peso', 'ge lun bi ya bi suo'],
+    'CRC': ['哥斯达黎加科朗', 'Costa Rican Colón', 'ge si da li jia ke lang'],
+    'CUP': ['古巴比索', 'Cuban Peso', 'gu ba bi suo'],
+    'CVE': ['佛得角埃斯库多', 'Cape Verdean Escudo', 'fo de jiao ai si ku duo'],
+    'CZK': ['捷克克朗', 'Czech Koruna', 'jie ke ke lang'],
+    'DJF': ['吉布提法郎', 'Djiboutian Franc', 'ji bu ti fa lang'],
+    'DKK': ['丹麦克朗', 'Danish Krone', 'dan mai ke lang'],
+    'DOP': ['多米尼加比索', 'Dominican Peso', 'duo mi ni jia bi suo'],
+    'DZD': ['阿尔及利亚第纳尔', 'Algerian Dinar', 'a er ji li ya di na er'],
+    'EGP': ['埃及镑', 'Egyptian Pound', 'ai ji bang'],
+    'ERN': ['厄立特里亚纳克法', 'Eritrean Nakfa', 'e li te li ya na ke fa'],
+    'ETB': ['埃塞俄比亚比尔', 'Ethiopian Birr', 'ai sai e bi ya bi er'],
+    'EUR': ['欧元', 'Euro', 'ou yuan'],
+    'FJD': ['斐济元', 'Fijian Dollar', 'fei ji yuan'],
+    'FKP': ['福克兰群岛镑', 'Falkland Islands Pound', 'fu ke lan qun dao bang'],
+    'FOK': ['法罗克朗', 'Faroese Króna', 'fa luo ke lang'],
+    'GBP': ['英镑', 'British Pound', 'ying bang'],
+    'GEL': ['格鲁吉亚拉里', 'Georgian Lari', 'ge lu ji ya la li'],
+    'GGP': ['根西岛镑', 'Guernsey Pound', 'gen xi dao bang'],
+    'GHS': ['加纳塞地', 'Ghanaian Cedi', 'jia na sai di'],
+    'GIP': ['直布罗陀镑', 'Gibraltar Pound', 'zhi bu luo tuo bang'],
+    'GMD': ['冈比亚达拉西', 'Gambian Dalasi', 'gang bi ya da la xi'],
+    'GNF': ['几内亚法郎', 'Guinean Franc', 'ji nei ya fa lang'],
+    'GTQ': ['危地马拉格查尔', 'Guatemalan Quetzal', 'wei di ma la ge cha er'],
+    'GYD': ['圭亚那元', 'Guyanese Dollar', 'gui ya na yuan'],
+    'HKD': ['港元', 'Hong Kong Dollar', 'gang yuan'],
+    'HNL': ['洪都拉斯伦皮拉', 'Honduran Lempira', 'hong du la si lun pi la'],
+    'HRK': ['克罗地亚库纳', 'Croatian Kuna', 'ke luo di ya ku na'],
+    'HTG': ['海地古德', 'Haitian Gourde', 'hai di gu de'],
+    'HUF': ['匈牙利福林', 'Hungarian Forint', 'xiong ya li fu lin'],
+    'IDR': ['印尼盾', 'Indonesian Rupiah', 'yin ni dun'],
+    'ILS': ['以色列新谢克尔', 'Israeli New Shekel', 'yi se lie xin xie ke er'],
+    'IMP': ['曼岛镑', 'Manx Pound', 'man dao bang'],
+    'INR': ['印度卢比', 'Indian Rupee', 'yin du lu bi'],
+    'IQD': ['伊拉克第纳尔', 'Iraqi Dinar', 'yi la ke di na er'],
+    'IRR': ['伊朗里亚尔', 'Iranian Rial', 'yi lang li ya er'],
+    'ISK': ['冰岛克朗', 'Icelandic Króna', 'bing dao ke lang'],
+    'JEP': ['泽西岛镑', 'Jersey Pound', 'ze xi dao bang'],
+    'JMD': ['牙买加元', 'Jamaican Dollar', 'ya mai jia yuan'],
+    'JOD': ['约旦第纳尔', 'Jordanian Dinar', 'yue dan di na er'],
+    'JPY': ['日元', 'Japanese Yen', 'ri yuan'],
+    'KES': ['肯尼亚先令', 'Kenyan Shilling', 'ken ni ya xian ling'],
+    'KGS': ['吉尔吉斯斯坦索姆', 'Kyrgystani Som', 'ji er ji si si tan suo mu'],
+    'KHR': ['柬埔寨瑞尔', 'Cambodian Riel', 'jian pu zhai rui er'],
+    'KID': ['基里巴斯元', 'Kiribati Dollar', 'ji li ba si yuan'],
+    'KMF': ['科摩罗法郎', 'Comorian Franc', 'ke mo luo fa lang'],
+    'KRW': ['韩元', 'South Korean Won', 'han yuan'],
+    'KWD': ['科威特第纳尔', 'Kuwaiti Dinar', 'ke wei te di na er'],
+    'KYD': ['开曼群岛元', 'Cayman Islands Dollar', 'kai man qun dao yuan'],
+    'KZT': ['哈萨克斯坦坚戈', 'Kazakhstani Tenge', 'ha sa ke si tan jian ge'],
+    'LAK': ['老挝基普', 'Laotian Kip', 'lao wo ji pu'],
+    'LBP': ['黎巴嫩镑', 'Lebanese Pound', 'li ba nen bang'],
+    'LKR': ['斯里兰卡卢比', 'Sri Lankan Rupee', 'si li lan ka lu bi'],
+    'LRD': ['利比里亚元', 'Liberian Dollar', 'li bi li ya yuan'],
+    'LSL': ['莱索托洛蒂', 'Lesotho Loti', 'lai suo tuo luo di'],
+    'LYD': ['利比亚第纳尔', 'Libyan Dinar', 'li bi ya di na er'],
+    'MAD': ['摩洛哥迪拉姆', 'Moroccan Dirham', 'mo luo ge di la mu'],
+    'MDL': ['摩尔多瓦列伊', 'Moldovan Leu', 'mo er duo wa lie yi'],
+    'MGA': ['马达加斯加阿里亚里', 'Malagasy Ariary', 'ma da jia si jia a li ya li'],
+    'MKD': ['北马其顿代纳尔', 'Macedonian Denar', 'bei ma qi dun dai na er'],
+    'MMK': ['缅甸缅元', 'Myanmar Kyat', 'mian dian mian yuan'],
+    'MNT': ['蒙古图格里克', 'Mongolian Tugrik', 'meng gu tu ge li ke'],
+    'MOP': ['澳门元', 'Macanese Pataca', 'ao men yuan'],
+    'MRU': ['毛里塔尼亚乌吉亚', 'Mauritanian Ouguiya', 'mao li ta ni ya wu ji ya'],
+    'MUR': ['毛里求斯卢比', 'Mauritian Rupee', 'mao li qiu si lu bi'],
+    'MVR': ['马尔代夫拉菲亚', 'Maldivian Rufiyaa', 'ma er dai fu la fei ya'],
+    'MWK': ['马拉维克瓦查', 'Malawian Kwacha', 'ma la wei ke wa cha'],
+    'MXN': ['墨西哥比索', 'Mexican Peso', 'mo xi ge bi suo'],
+    'MYR': ['林吉特', 'Malaysian Ringgit', 'lin ji te'],
+    'MZN': ['莫桑比克梅蒂卡尔', 'Mozambican Metical', 'mo sang bi ke mei di ka er'],
+    'NAD': ['纳米比亚元', 'Namibian Dollar', 'na mi bi ya yuan'],
+    'NGN': ['尼日利亚奈拉', 'Nigerian Naira', 'ni ri li ya nai la'],
+    'NIO': ['尼加拉瓜科多巴', 'Nicaraguan Córdoba', 'ni jia la gua ke duo ba'],
+    'NOK': ['挪威克朗', 'Norwegian Krone', 'nuo wei ke lang'],
+    'NPR': ['尼泊尔卢比', 'Nepalese Rupee', 'ni bo er lu bi'],
+    'NZD': ['新西兰元', 'New Zealand Dollar', 'xin xi lan yuan'],
+    'OMR': ['阿曼里亚尔', 'Omani Rial', 'a man li ya er'],
+    'PAB': ['巴拿马巴波亚', 'Panamanian Balboa', 'ba na ma ba bo ya'],
+    'PEN': ['秘鲁索尔', 'Peruvian Sol', 'mi lu suo er'],
+    'PGK': ['巴布亚新几内亚基那', 'Papua New Guinean Kina', 'ba bu ya xin ji nei ya ji na'],
+    'PHP': ['菲律宾比索', 'Philippine Peso', 'fei lv bin bi suo'],
+    'PKR': ['巴基斯坦卢比', 'Pakistani Rupee', 'ba ji si tan lu bi'],
+    'PLN': ['波兰兹罗提', 'Polish Zloty', 'bo lan zi luo ti'],
+    'PYG': ['巴拉圭瓜拉尼', 'Paraguayan Guarani', 'ba la gui gua la ni'],
+    'QAR': ['卡塔尔里亚尔', 'Qatari Riyal', 'ka ta er li ya er'],
+    'RON': ['罗马尼亚列伊', 'Romanian Leu', 'luo ma ni ya lie yi'],
+    'RSD': ['塞尔维亚第纳尔', 'Serbian Dinar', 'sai er wei ya di na er'],
+    'RUB': ['俄罗斯卢布', 'Russian Ruble', 'e luo si lu bu'],
+    'RWF': ['卢旺达法郎', 'Rwandan Franc', 'lu wang da fa lang'],
+    'SAR': ['沙特里亚尔', 'Saudi Riyal', 'sha te li ya er'],
+    'SBD': ['所罗门群岛元', 'Solomon Islands Dollar', 'suo luo men qun dao yuan'],
+    'SCR': ['塞舌尔卢比', 'Seychellois Rupee', 'sai she er lu bi'],
+    'SDG': ['苏丹镑', 'Sudanese Pound', 'su dan bang'],
+    'SEK': ['瑞典克朗', 'Swedish Krona', 'rui dian ke lang'],
+    'SGD': ['新加坡元', 'Singapore Dollar', 'xin jia po yuan'],
+    'SHP': ['圣赫勒拿镑', 'St. Helena Pound', 'sheng he le na bang'],
+    'SLE': ['塞拉利昂新利昂', 'Sierra Leonean Leone', 'sai la li ang xin li ang'],
+    'SLL': ['塞拉利昂利昂', 'Sierra Leonean Leone', 'sai la li ang li ang'],
+    'SOS': ['索马里先令', 'Somali Shilling', 'suo ma li xian ling'],
+    'SRD': ['苏里南元', 'Surinamese Dollar', 'su li nan yuan'],
+    'SSP': ['南苏丹镑', 'South Sudanese Pound', 'nan su dan bang'],
+    'STN': ['圣多美和普林西比多布拉', 'São Tomé & Príncipe Dobra', 'sheng duo mei he pu lin xi bi duo bu la'],
+    'SYP': ['叙利亚镑', 'Syrian Pound', 'xu li ya bang'],
+    'SZL': ['斯威士兰里兰吉尼', 'Swazi Lilangeni', 'si wei shi lan li lan ji ni'],
+    'THB': ['泰铢', 'Thai Baht', 'tai zhu'],
+    'TJS': ['塔吉克斯坦索莫尼', 'Tajikistani Somoni', 'ta ji ke si tan suo mo ni'],
+    'TMT': ['土库曼斯坦马纳特', 'Turkmenistani Manat', 'tu ku man si tan ma na te'],
+    'TND': ['突尼斯第纳尔', 'Tunisian Dinar', 'tu ni si di na er'],
+    'TOP': ['汤加潘加', "Tongan Pa'anga", 'tang jia pan jia'],
+    'TRY': ['土耳其里拉', 'Turkish Lira', 'tu er qi li la'],
+    'TTD': ['特立尼达和多巴哥元', 'Trinidad & Tobago Dollar', 'te li ni da he duo ba ge yuan'],
+    'TVD': ['图瓦卢元', 'Tuvaluan Dollar', 'tu wa lu yuan'],
+    'TWD': ['新台币', 'New Taiwan Dollar', 'xin tai bi'],
+    'TZS': ['坦桑尼亚先令', 'Tanzanian Shilling', 'tan sang ni ya xian ling'],
+    'UAH': ['乌克兰格里夫纳', 'Ukrainian Hryvnia', 'wu ke lan ge li fu na'],
+    'UGX': ['乌干达先令', 'Ugandan Shilling', 'wu gan da xian ling'],
+    'USD': ['美元', 'US Dollar', 'mei yuan'],
+    'UYU': ['乌拉圭比索', 'Uruguayan Peso', 'wu la gui bi suo'],
+    'UZS': ['乌兹别克斯坦索姆', 'Uzbekistani Som', 'wu zi bie ke si tan suo mu'],
+    'VES': ['委内瑞拉玻利瓦尔', 'Venezuelan Bolívar', 'wei nei rui la bo li wa er'],
+    'VND': ['越南盾', 'Vietnamese Dong', 'yue nan dun'],
+    'VUV': ['瓦努阿图瓦图', 'Vanuatu Vatu', 'wa nu a tu wa tu'],
+    'WST': ['萨摩亚塔拉', 'Samoan Tala', 'sa mo ya ta la'],
+    'XAF': ['中非法郎', 'Central African CFA Franc', 'zhong fei fa lang'],
+    'XCD': ['东加勒比元', 'East Caribbean Dollar', 'dong jia le bi yuan'],
+    'XCG': ['加勒比盾', 'Caribbean Guilder', 'jia le bi dun'],
+    'XDR': ['特别提款权', 'Special Drawing Rights', 'te bie ti kuan quan'],
+    'XOF': ['西非法郎', 'West African CFA Franc', 'xi fei fa lang'],
+    'XPF': ['太平洋法郎', 'CFP Franc', 'tai ping yang fa lang'],
+    'YER': ['也门里亚尔', 'Yemeni Rial', 'ye men li ya er'],
+    'ZAR': ['南非兰特', 'South African Rand', 'nan fei lan te'],
+    'ZMW': ['赞比亚克瓦查', 'Zambian Kwacha', 'zan bi ya ke wa cha'],
+    'ZWG': ['津巴布韦金元', 'Zimbabwe Gold', 'jin ba bu wei jin yuan'],
+    'ZWL': ['津巴布韦元', 'Zimbabwe Dollar', 'jin ba bu wei yuan']
+  };
+
+  // 离线缓存：超过 7 天标注“缓存较旧，仅供参考”
+  var OFFLINE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+  // 兑换选择器常用货币排前面（仅当该货币有价时才显示）
+  var CONVERTER_COMMON = ['USD', 'CNY', 'EUR', 'GBP', 'HKD', 'JPY', 'THB', 'AUD', 'CAD', 'SGD', 'KRW', 'MYR'];
+
+  /* 法币元数据：{ code, zh, en, pinyin, kind:'fiat' }。
+     表里没有的代码返回 zh:null、en=code（显示英文名 + 代码，不编造）。 */
+  function currencyMeta(code) {
+    var c = String(code || '').toUpperCase();
+    var row = CURRENCY_NAMES[c];
+    if (row) return { code: c, zh: row[0], en: row[1], pinyin: row[2] || '', kind: 'fiat' };
+    return { code: c, zh: null, en: c, pinyin: '', kind: 'fiat' };
+  }
+
+  /* 兑换选择器行显示：中文全名（英文缩写），如“美元（USD）”；无中文名时
+     显示英文名 + 代码，如“Chilean Unit of Account (CLF)”。 */
+  function currencyDisplayName(item) {
+    if (!item || typeof item !== 'object') return String(item == null ? '' : item);
+    var code = item.code || '';
+    if (item.zh) return item.zh + '（' + code + '）';
+    return (item.en || code) + ' (' + code + ')';
+  }
+
+  function levenshtein(a, b) {
+    var s = String(a || ''), t = String(b || '');
+    var m = s.length, n = t.length;
+    if (m === 0) return n;
+    if (n === 0) return m;
+    var prev = [], cur = [], i, j;
+    for (j = 0; j <= n; j++) prev[j] = j;
+    for (i = 1; i <= m; i++) {
+      cur[0] = i;
+      for (j = 1; j <= n; j++) {
+        var cost = s[i - 1] === t[j - 1] ? 0 : 1;
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      }
+      var tmp = prev; prev = cur; cur = tmp;
+    }
+    return prev[n];
+  }
+
+  /* 货币模糊搜索（v3.5）：匹配字段与 searchCatalog 同款——代码、中文名、
+     拼音（全拼、去空格、首字母、子序列）、英文名；另加 1 位容错
+     （如“bjtb”≈ 比特币首字母“btb”）。空 query 返回全部列表。 */
+  function searchCurrencies(list, query) {
+    var arr = Array.isArray(list) ? list : [];
+    var q = String(query === null || query === undefined ? '' : query).trim().toLowerCase();
+    if (!q) return arr.slice();
+    var qFlat = q.replace(/\s+/g, '');
+    function initials(pinyin) {
+      if (!pinyin) return '';
+      return pinyin.split(/\s+/).map(function (s) { return s.charAt(0); }).join('');
+    }
+    function isSubsequence(needle, hay) {
+      if (!needle || !hay) return false;
+      var j = 0;
+      for (var i = 0; i < hay.length && j < needle.length; i++) {
+        if (hay[i] === needle[j]) j++;
+      }
+      return j === needle.length;
+    }
+    function score(e) {
+      var code = String(e.code || '').toLowerCase();
+      var zh = String(e.zh || '').toLowerCase();
+      var en = String(e.en || '').toLowerCase();
+      var py = String(e.pinyin || '').toLowerCase();
+      var pyFlat = py.replace(/\s+/g, '');
+      var init = initials(e.pinyin);
+      if (code === qFlat) return 100;
+      if (code.indexOf(qFlat) === 0) return 90;
+      if (zh && zh.indexOf(qFlat) >= 0) return 85;
+      if (en && en.indexOf(qFlat) >= 0) return 80;
+      if (pyFlat && pyFlat.indexOf(qFlat) >= 0) return 75;
+      if (init && init.indexOf(qFlat) === 0) return 70;
+      if (init && init.indexOf(qFlat) >= 0) return 65;
+      // 1 位容错（首字母/全拼差一位，如“bjtb”≈ 比特币首字母“btb”）是比
+      // 宽松子序列更强的信号，分值高于子序列，避免“bjtb”先命中巴基斯坦卢比。
+      if (qFlat.length >= 3 && init && levenshtein(qFlat, init) <= 1) return 50;
+      if (qFlat.length >= 4 && pyFlat && levenshtein(qFlat, pyFlat) <= 2) return 45;
+      if (pyFlat && isSubsequence(qFlat, pyFlat)) return 42;
+      if (en && isSubsequence(qFlat, en.replace(/[^a-z]/g, ''))) return 40;
+      return -1;
+    }
+    var scored = [];
+    arr.forEach(function (e) {
+      var s = score(e);
+      if (s >= 0) scored.push({ entry: e, score: s });
+    });
+    scored.sort(function (a, b) { return b.score - a.score; });
+    return scored.map(function (x) { return x.entry; });
+  }
+
+  /* 兑换选择器可选列表（纯函数）：只含当下有价的货币。
+     rates 为 USD 基准法币表（rates['USD'] 可省略，隐含为 1）；
+     cryptos 为有价的加密货币 [{code, zh, en, pinyin}]。
+     顺序：常用法币 → 其余法币（按代码）→ 加密货币（按代码）。 */
+  function listConverterCurrencies(rates, cryptos) {
+    var out = [], seen = {};
+    function pushFiat(code) {
+      if (seen[code]) return;
+      seen[code] = 1;
+      out.push(currencyMeta(code));
+    }
+    CONVERTER_COMMON.forEach(function (c) {
+      if (c === 'USD') { pushFiat(c); return; }
+      var r = rates ? toNumber(rates[c]) : null;
+      if (r !== null && r > 0) pushFiat(c);
+    });
+    Object.keys(rates || {}).sort().forEach(function (c) {
+      var r = toNumber(rates[c]);
+      if (r !== null && r > 0) pushFiat(c.toUpperCase());
+    });
+    pushFiat('USD');
+    var cs = (Array.isArray(cryptos) ? cryptos.slice() : []).sort(function (a, b) {
+      return String(a.code).localeCompare(String(b.code));
+    });
+    cs.forEach(function (c) {
+      if (!c || !c.code || seen[c.code]) return;
+      seen[c.code] = 1;
+      out.push({ code: c.code, zh: c.zh || null, en: c.en || c.code, pinyin: c.pinyin || '', kind: 'crypto' });
+    });
+    return out;
+  }
+
+  /* 含加密货币的换算（纯函数）：法币↔法币走汇率表；加密↔法币、加密↔加密
+     经美元中转（cryptoUsd 为 {BTC: 美元价, …}）。
+     返回 { value, rate }（rate 为 1 from 可兑的 to 数量）；任一腿无价返回 null。 */
+  function convertWithCrypto(amount, from, to, rates, cryptoUsd) {
+    var amt = toNumber(amount);
+    if (amt === null || !from || !to) return null;
+    if (from === to) return { value: amt, rate: 1 };
+    var fC = toNumber((cryptoUsd || {})[from]);
+    var tC = toNumber((cryptoUsd || {})[to]);
+    var fR = from === 'USD' ? 1 : toNumber((rates || {})[from]);
+    var tR = to === 'USD' ? 1 : toNumber((rates || {})[to]);
+    var rate = null;
+    if (fC !== null && tC !== null) rate = fC / tC;           // 加密→加密
+    else if (fC !== null && tR !== null) rate = fC * tR;      // 加密→法币
+    else if (fR !== null && tC !== null) rate = (1 / fR) / tC; // 法币→加密
+    else if (fR !== null && tR !== null) rate = tR / fR;      // 法币→法币
+    if (rate === null || !Number.isFinite(rate) || rate <= 0) return null;
+    return { value: amt * rate, rate: rate };
+  }
+
+  /* 离线缓存状态（纯函数）：savedAt 为缓存写入时间（毫秒时间戳或日期）。
+     返回 { ageMs, old, usable }；old 表示超过 7 天（标注“缓存较旧”）。 */
+  function offlineCacheStatus(savedAt, nowMs) {
+    var t = savedAt === null || savedAt === undefined ? NaN : new Date(savedAt).getTime();
+    var now = (nowMs === undefined || nowMs === null) ? Date.now() : new Date(nowMs).getTime();
+    if (Number.isNaN(t) || Number.isNaN(now)) return { ageMs: null, old: false, usable: false };
+    var age = now - t;
+    if (age < 0) age = 0;
+    return { ageMs: age, old: age > OFFLINE_CACHE_MAX_AGE_MS, usable: true };
+  }
+
   var FinanceCore = {
     APP_NAME: APP_NAME,
     BACKUP_VERSION: BACKUP_VERSION,
@@ -692,6 +1021,16 @@
     rankTop: rankTop,
     sortProducts: sortProducts,
     chineseDisplayName: chineseDisplayName,
+    CURRENCY_NAMES: CURRENCY_NAMES,
+    OFFLINE_CACHE_MAX_AGE_MS: OFFLINE_CACHE_MAX_AGE_MS,
+    CONVERTER_COMMON: CONVERTER_COMMON,
+    currencyMeta: currencyMeta,
+    currencyDisplayName: currencyDisplayName,
+    levenshtein: levenshtein,
+    searchCurrencies: searchCurrencies,
+    listConverterCurrencies: listConverterCurrencies,
+    convertWithCrypto: convertWithCrypto,
+    offlineCacheStatus: offlineCacheStatus,
     holdingsToCSV: holdingsToCSV,
     holdingsFromCSV: holdingsFromCSV,
     watchlistToCSV: watchlistToCSV,

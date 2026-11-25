@@ -6,6 +6,7 @@
   'use strict';
   var CFG = window.GFT_CONFIG, U = window.SharedUtils, API = window.GFT_API, CH = window.GFT_CHARTS, FC = window.FinanceCore;
   var state = { fx:null, crypto:null, gold:null, silver:null, markets:null, rankQuotes:null, rankQuotesAt:null, auto:true, timer:null, lastRefresh:null,
+    converterList:[], offlineFx:false, offlineCrypto:false,
     catalog:[], catalogBySymbol:{}, catalogLoaded:false,
     view:'home', detailSymbol:null, detailRange:'1D', detailIndicator:'none',
     activeCategory:'index',
@@ -142,6 +143,7 @@
       var fStale = isResultStale('fx', state.fx);
       var pairChange = (state.fx.pairChanges && state.fx.pairChanges[pair] !== undefined) ? state.fx.pairChanges[pair] : null;
       return { symbol:s, kind:'fx', fxKind: state.fx.kind || 'fx', fallback: !!state.fx.fallback,
+        cached: !!state.fx.offline,
         price: (rate === null || fStale) ? null : rate, change: pairChange,
         source: state.fx.source, sourceUpdatedAt: state.fx.sourceUpdatedAt, fetchedAt: state.fx.fetchedAt,
         stale: fStale, available: rate !== null && !fStale, error: fStale ? '数据过期，请刷新' : (rate === null ? '该货币对暂无汇率' : '') };
@@ -157,6 +159,7 @@
   function freshnessText(info){
     if(!info) return '';
     if(info.stale) return '过期';
+    if(info.cached) return '离线缓存';
     if(info.kind === 'fx'){
       if(info.fxKind === 'intraday') return '刷新后更新';
       return info.fallback ? '日更（备用）' : '日更';
@@ -166,20 +169,136 @@
     return '';
   }
 
-  /* ---------- 兑换区 ---------- */
+  /* ---------- 兑换区（v3.5：全球货币搜索 + 离线缓存汇率） ---------- */
+  // 缓存结构 { fx:{rates,kind,source,sourceUpdatedAt,pairChanges,savedAt},
+  //            crypto:{data,source,savedAt} }，键名 gft.fx-cache.v1（新增，不改旧键）。
+  // 每次成功取到汇率/加密价后立即写缓存；页面退出/隐藏时（pagehide/beforeunload）
+  // 再存一次当前汇率。无网时用缓存兑换并明确标注“离线缓存”“约”，不编造汇率。
+  function loadFxCache(){
+    try{ return U.store.get(CFG.storageKeys.fxCache, null); }catch(e){ return null; }
+  }
+  function saveFxCache(){
+    try{
+      var prev = loadFxCache() || {};
+      if(state.fx && state.fx.ok && !state.fx.offline){
+        prev.fx = { rates: state.fx.rates, kind: state.fx.kind, source: state.fx.source,
+          sourceUpdatedAt: state.fx.sourceUpdatedAt ? new Date(state.fx.sourceUpdatedAt).toISOString() : null,
+          pairChanges: state.fx.pairChanges || {}, savedAt: Date.now() };
+      }
+      if(state.crypto && state.crypto.ok && !state.crypto.offline){
+        prev.crypto = { data: state.crypto.data, source: state.crypto.source, savedAt: Date.now() };
+      }
+      if(!prev.fx && !prev.crypto) return;
+      U.store.set(CFG.storageKeys.fxCache, prev);
+    }catch(e){ /* 缓存写失败不影响主流程 */ }
+  }
+  // 加密美元价表 {BTC: 59077, …}，仅当加密价可用时返回（离线缓存价同样可用，标注见 renderConverter）
+  function cryptoUsdMap(){
+    var map = {};
+    if(!state.crypto || !state.crypto.ok || !state.crypto.data) return map;
+    state.catalog.forEach(function(e){
+      if(e.assetClass !== 'crypto') return;
+      var d = state.crypto.data[e.symbol];
+      if(d && typeof d.usd === 'number') map[e.code] = d.usd;
+    });
+    return map;
+  }
+  function converterCryptoMeta(){
+    return state.catalog.filter(function(e){ return e.assetClass === 'crypto'; }).map(function(e){
+      return { code: e.code, zh: e.nameZh || null, en: e.nameEn || e.code, pinyin: e.pinyin || '', kind: 'crypto' };
+    });
+  }
+  function isCryptoCode(code){
+    return state.catalog.some(function(e){ return e.assetClass === 'crypto' && e.code === code; });
+  }
+  // 可选货币列表：只含当下有价的货币（法币以汇率表为准，加密以 CoinGecko 价为准）；
+  // 汇率未加载时先用 CFG.currencies 默认 15 种顶上，首刷后按实际有价重建。
+  function rebuildConverterList(){
+    var rates = (state.fx && state.fx.ok) ? state.fx.rates : null;
+    var cryptoUsd = cryptoUsdMap();
+    var cryptos = converterCryptoMeta().filter(function(c){ return typeof cryptoUsd[c.code] === 'number'; });
+    if(!rates || !Object.keys(rates).length){
+      var fallbackRates = {};
+      (CFG.currencies || []).forEach(function(c){ fallbackRates[c] = 1; });
+      state.converterList = FC.listConverterCurrencies(fallbackRates, cryptos);
+      return;
+    }
+    state.converterList = FC.listConverterCurrencies(rates, cryptos);
+  }
+  function renderConverterOptions(side){
+    var sel = $(side === 'from' ? 'fx-from' : 'fx-to');
+    var qEl = $(side === 'from' ? 'fx-from-search' : 'fx-to-search');
+    if(!sel) return;
+    var cur = sel.value;
+    var q = qEl ? qEl.value : '';
+    var list = q ? FC.searchCurrencies(state.converterList, q) : state.converterList.slice();
+    if(cur && !list.some(function(x){ return x.code === cur; })){
+      var curItem = state.converterList.filter(function(x){ return x.code === cur; })[0];
+      if(curItem) list = [curItem].concat(list);
+    }
+    sel.innerHTML = list.map(function(x){
+      return '<option value="'+esc(x.code)+'"'+(x.code === cur ? ' selected' : '')+'>'+esc(FC.currencyDisplayName(x))+'</option>';
+    }).join('');
+    if(cur && sel.value !== cur){
+      // 当前选中项已无价（被移出列表）：回落到默认货币对
+      sel.value = side === 'from' ? CFG.defaultFrom : CFG.defaultTo;
+    }
+  }
+  function convDecimals(v){
+    var a = Math.abs(v);
+    if(a !== 0 && a < 0.01) return 6;
+    if(a !== 0 && a < 1) return 4;
+    return 2;
+  }
   function renderConverter(){
     var from=$('fx-from').value, to=$('fx-to').value, amt=parseFloat($('fx-amount').value);
     var out=$('fx-result');
-    if(!state.fx || !state.fx.ok){ out.textContent='汇率不可用：'+(state.fx?state.fx.error:'尚未加载'); return; }
     if(Number.isNaN(amt)){ out.textContent='请输入金额'; return; }
-    if(isResultStale('fx', state.fx)){ out.textContent='汇率数据过期，请刷新'; return; }
-    var rate = FC.convertCurrency(1, from, to, state.fx.rates);
-    if(rate==null){ out.textContent='该货币对暂无汇率'; return; }
-    var fxLabel = FC.freshnessLabel(state.fx.kind || 'fx', state.fx.sourceUpdatedAt);
-    if(state.fx.fallback && state.fx.kind === 'fx') fxLabel = '日更（备用）';
-    var filledNote = (state.fx.filledCurrencies && state.fx.filledCurrencies.length)
-      ? ' · ' + state.fx.filledCurrencies.join('、') + '用 ' + state.fx.filledFrom + ' 补全' : '';
-    out.innerHTML = U.formatNumber(amt,2)+' '+esc(from)+' = <strong>'+U.formatNumber(amt*rate,2)+' '+esc(to)+'</strong><br><span class="small muted">1 '+esc(from)+' = '+U.formatNumber(rate,4)+' '+esc(to)+' · 来源：'+esc(state.fx.source)+' · 状态：'+esc(fxLabel)+' · 更新：'+esc(U.formatLocalTime(state.fx.sourceUpdatedAt))+esc(filledNote)+'</span>';
+    var rates = (state.fx && state.fx.ok) ? state.fx.rates : null;
+    var cryptoUsd = cryptoUsdMap();
+    var needCrypto = isCryptoCode(from) || isCryptoCode(to);
+    if(!rates && !Object.keys(cryptoUsd).length){
+      out.textContent='暂无缓存汇率，请联网后重试';
+      return;
+    }
+    if(!rates && !needCrypto){
+      out.textContent='暂无缓存汇率，请联网后重试';
+      return;
+    }
+    if(needCrypto && !Object.keys(cryptoUsd).length){
+      out.textContent='该加密货币暂无价格，请联网后重试';
+      return;
+    }
+    var res = FC.convertWithCrypto(amt, from, to, rates || {}, cryptoUsd);
+    if(!res){ out.textContent='该货币对暂无汇率'; return; }
+    var fromItem = state.converterList.filter(function(x){ return x.code === from; })[0];
+    var toItem = state.converterList.filter(function(x){ return x.code === to; })[0];
+    var fromLabel = FC.currencyDisplayName(fromItem || FC.currencyMeta(from));
+    var toLabel = FC.currencyDisplayName(toItem || FC.currencyMeta(to));
+    // 离线：只看本次换算实际用到的那一侧是否走了缓存
+    var fxCached = !!(state.fx && state.fx.offline);
+    var cryptoCached = needCrypto && !!state.offlineCrypto;
+    var offline = fxCached || cryptoCached;
+    var approx = offline ? '约 ' : '';
+    var note;
+    if(offline){
+      var times = [];
+      var srcs = [];
+      if(fxCached && state.fx.cacheSavedAt){ times.push(new Date(state.fx.cacheSavedAt).getTime()); srcs.push('汇率：' + state.fx.source); }
+      if(cryptoCached && state.crypto.cacheSavedAt){ times.push(new Date(state.crypto.cacheSavedAt).getTime()); srcs.push('加密价：' + state.crypto.source); }
+      var oldest = times.length ? Math.min.apply(null, times) : null;
+      var st = FC.offlineCacheStatus(oldest, Date.now());
+      var days = st.ageMs === null ? null : Math.floor(st.ageMs / (24*60*60*1000));
+      note = '离线缓存汇率' + (srcs.length ? '（' + srcs.join('；') + '，缓存于 ' + (oldest ? U.formatLocalTime(new Date(oldest)) : '--') + '）' : '（缓存于 ' + (oldest ? U.formatLocalTime(new Date(oldest)) : '--') + '）')
+        + '，仅供参考，大概汇率' + (st.old ? ' · 缓存较旧（' + days + ' 天前），仅供参考' : '');
+    } else {
+      var fxLabel = state.fx ? FC.freshnessLabel(state.fx.kind || 'fx', state.fx.sourceUpdatedAt) : '';
+      if(state.fx && state.fx.fallback && state.fx.kind === 'fx') fxLabel = '日更（备用）';
+      var filledNote = (state.fx && state.fx.filledCurrencies && state.fx.filledCurrencies.length)
+        ? ' · 其余 ' + state.fx.filledCurrencies.length + ' 种货币用 ' + (state.fx.filledFrom || '') + '（日更）补全' : '';
+      note = '来源：' + (state.fx ? state.fx.source : '—') + ' · 状态：' + fxLabel + ' · 更新：' + U.formatLocalTime(state.fx ? state.fx.sourceUpdatedAt : null) + filledNote;
+    }
+    out.innerHTML = U.formatNumber(amt,2)+' '+esc(fromLabel)+' = <strong>'+approx+U.formatNumber(res.value, convDecimals(res.value))+' '+esc(toLabel)+'</strong><br><span class="small muted">1 '+esc(fromLabel)+' = '+approx+U.formatNumber(res.rate, convDecimals(res.rate))+' '+esc(toLabel)+' · '+esc(note)+'</span>';
   }
 
   /* ---------- 实时价格 7 分类 ---------- */
@@ -754,7 +873,34 @@
     $('refresh-status').textContent='刷新中…';
     var fxP=API.getFxRates('USD'), cP=API.getCryptoPrices(), gP=API.getMetalPrice('gold'), sP=API.getMetalPrice('silver'), mP=API.getCryptoMarkets();
     var fx=await fxP, c=await cP, g=await gP, s=await sP, m=await mP;
-    state.fx=fx; state.crypto=c; state.gold=g; state.silver=s; state.markets=m; state.lastRefresh=new Date();
+    // 汇率：在线失败时用离线缓存（v3.5），并明确标注；无缓存则保留错误对象
+    if(fx && fx.ok){ state.fx = fx; state.offlineFx = false; }
+    else {
+      var cacheFx = loadFxCache();
+      if(cacheFx && cacheFx.fx && cacheFx.fx.rates && Object.keys(cacheFx.fx.rates).length){
+        state.fx = { ok:true, offline:true, kind: cacheFx.fx.kind || 'fx', source: cacheFx.fx.source || '缓存',
+          fallback:true, fetchedAt: new Date(cacheFx.fx.savedAt),
+          sourceUpdatedAt: cacheFx.fx.sourceUpdatedAt ? new Date(cacheFx.fx.sourceUpdatedAt) : new Date(cacheFx.fx.savedAt),
+          updatedAt: cacheFx.fx.sourceUpdatedAt ? new Date(cacheFx.fx.sourceUpdatedAt) : new Date(cacheFx.fx.savedAt),
+          base:'USD', rates: cacheFx.fx.rates, pairChanges: cacheFx.fx.pairChanges || {},
+          filledFrom:null, filledCurrencies:[], cacheSavedAt: cacheFx.fx.savedAt };
+        state.offlineFx = true;
+      } else { state.fx = fx; state.offlineFx = false; }
+    }
+    // 加密价：同理用缓存
+    if(c && c.ok){ state.crypto = c; state.offlineCrypto = false; }
+    else {
+      var cacheC = loadFxCache();
+      if(cacheC && cacheC.crypto && cacheC.crypto.data && Object.keys(cacheC.crypto.data).length){
+        state.crypto = { ok:true, offline:true, source: cacheC.crypto.source || '缓存',
+          fetchedAt: new Date(cacheC.crypto.savedAt), sourceUpdatedAt: new Date(cacheC.crypto.savedAt),
+          updatedAt: new Date(cacheC.crypto.savedAt), data: cacheC.crypto.data, cacheSavedAt: cacheC.crypto.savedAt };
+        state.offlineCrypto = true;
+      } else { state.crypto = c; state.offlineCrypto = false; }
+    }
+    state.gold=g; state.silver=s; state.markets=m; state.lastRefresh=new Date();
+    saveFxCache(); // 成功取到的写入缓存（失败侧不覆盖旧缓存）
+    rebuildConverterList(); renderConverterOptions('from'); renderConverterOptions('to');
     renderConverter(); renderPrices(); renderHoldings(); renderAlertSummary(); renderAlertsFull(); renderRankings(); renderClock(); checkAlerts();
     loadRankQuotes(); // 排行榜 Yahoo 价（5 分钟缓存）：到货后重绘排行榜，不阻塞本次刷新
     if(state.view === 'detail'){ renderDetailHeader(); renderDetailHoldings(); renderDetailAlerts(); }
@@ -791,10 +937,20 @@
       var w = $('price-categories');
       if(w) w.innerHTML = '<p class="down small">产品目录加载失败（已用内置最小目录）。请检查网络后刷新。</p>';
     }
+    rebuildConverterList();
     var cur=$('fx-from'), to=$('fx-to');
-    CFG.currencies.forEach(function(c){ cur.add(new Option(c,c)); to.add(new Option(c,c)); });
     cur.value=CFG.defaultFrom; to.value=CFG.defaultTo;
+    renderConverterOptions('from'); renderConverterOptions('to');
     ['fx-amount','fx-from','fx-to'].forEach(function(id){ $(id).addEventListener('input', renderConverter); $(id).addEventListener('change', renderConverter); });
+    ['fx-from-search','fx-to-search'].forEach(function(id){
+      var el = $(id); if(!el) return;
+      el.addEventListener('input', function(){
+        renderConverterOptions(id === 'fx-from-search' ? 'from' : 'to');
+      });
+    });
+    // 离线缓存：退出/隐藏时再存一次当前汇率（v3.5）
+    window.addEventListener('pagehide', saveFxCache);
+    window.addEventListener('beforeunload', saveFxCache);
     document.querySelectorAll('.quick-fx').forEach(function(b){
       b.onclick = function(){ $('fx-to').value = b.getAttribute('data-to'); renderConverter(); };
     });

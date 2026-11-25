@@ -368,3 +368,44 @@ JSON/CSV 文件中；部署只需静态文件托管，无后端、无数据库�
   仍失败则省略。排行榜 Yahoo 价 5 分钟缓存一次，不随每 60 秒自动刷新重复请求。
 - 修复：`quoteChangePct(null, …)` 原先因 `Number(null)===0` 算出 -100%，改为
   先排除 null/undefined 再计算。
+
+## 14. v3.5 变更（2026-11-25，便携版先行；Space 版未同步，需另行对齐）
+
+### 14.1 兑换区货币搜索（全球货币含加密货币）
+
+- 兑换的两个货币选择器（从/到）各加一个搜索框，输入即过滤，模糊匹配：
+  中文全名、货币代码（USD/CNY/BTC）、英文名、拼音（全拼、去空格、首字母、
+  子序列），另加 1 位容错（如“bjtb”≈ 比特币首字母“btb”）。列表每行显示
+  “中文全名（英文缩写）”，如 美元（USD）、人民币（CNY）、比特币（BTC）、
+  泰铢（THB）、林吉特（MYR）。纯函数 `FinanceCore.searchCurrencies`（可测），
+  容错匹配分值高于宽松子序列，避免“bjtb”先命中巴基斯坦卢比。
+- 货币范围：法币以汇率源返回的全部货币为准（er-api 全表 166 种，
+  `FinanceCore.CURRENCY_NAMES`，2026-11-25 实测与 er-api 全表逐一核对，
+  无缺失、无多余）；加密货币为目录里的 12 种（BTC/ETH/SOL/BNB/XRP/DOGE/
+  ADA/LINK/AVAX/DOT/LTC/TRX），价格用 CoinGecko 美元价。
+  换算：法币↔法币走汇率表；加密↔法币、加密↔加密经美元中转
+  （纯函数 `FinanceCore.convertWithCrypto`，可测）。
+  取不到价的货币不显示在选择器里（纯函数 `FinanceCore.listConverterCurrencies`，
+  常用货币在前、法币在加密前），不编造汇率。
+- 中文名用标准名称；拿不准的生僻货币中文名不编造，用英文名 + 代码显示
+  （如 CLF 显示 “Chilean Unit of Account (CLF)”）。
+- 汇率补全（`api.js fillMissingRates`）：主源/备用成功后都补全到全球全表——
+  先 Frankfurter（约 30 种），再 er-api（全表约 166 种）；两个源都失败时
+  返回已补的部分，不影响主源成功。补全清单仍进 `filledCurrencies`，
+  界面只显示“其余 N 种货币用 …（日更）补全”，不再逐个罗列。
+
+### 14.2 离线缓存汇率
+
+- 每次成功取到汇率/加密价后立即写入 localStorage 缓存（新键名
+  `gft.fx-cache.v1`，不改现有存储键名与备份格式）；页面退出/隐藏时
+  （`pagehide`/`beforeunload`）再存一次当前汇率。缓存结构
+  `{ fx:{rates,kind,source,sourceUpdatedAt,pairChanges,savedAt},
+  crypto:{data,source,savedAt} }`，两侧各记自己的写入时间，失败侧不覆盖旧缓存。
+- 无网或取价失败时自动用缓存汇率兑换：结果标“约”，并明确标注
+  “离线缓存汇率（来源：…，缓存于 …），仅供参考，大概汇率”；
+  缓存超过 7 天（`OFFLINE_CACHE_MAX_AGE_MS`，纯函数
+  `FinanceCore.offlineCacheStatus` 可测）加一句“缓存较旧（N 天前），仅供参考”。
+  完全没有缓存又无网时显示“暂无缓存汇率，请联网后重试”，不编造汇率、不显示假数。
+- 离线只影响兑换区：实时价格列表的外汇行用缓存价时状态标“离线缓存”，
+  过期（按源更新时间 36 小时）仍显示“数据过期，请刷新”；加密行缓存价
+  超过 5 分钟按近实时规则判过期。持仓/预警/排行榜逻辑未动。

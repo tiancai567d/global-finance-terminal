@@ -301,3 +301,38 @@ README.md、CHECK.md、DETACHMENT-TEST.md。（测试服务器已停止，端口
 - 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过；
   deploy/ 由打包脚本生成并同步，见第 17 节。
 - 详见 DETACHMENT-TEST.md v3.4 重测。
+
+## 27. v3.5 测试（全部通过）
+
+- `node --check`：finance-core.js、api.js、app.js、config.js 全部通过。
+- `node tests/converter.test.js`：**50 组全过**（桩 fetch：货币搜索、含加密换算、
+  可选列表、离线缓存状态、汇率补全链 Yahoo 成功 / Yahoo 失败 / 三路全失败）。
+  搜索抽查（任务指定）：搜“meiyuan”找到美元、“taizhu”找到泰铢、
+  “bjtb”找到比特币、“bitcoin”找到比特币，全部通过；另抽查“linjite”→林吉特、
+  “ouyuan”→欧元、“xintaibi”→新台币、“美元”→美元全部通过。
+  换算抽查：100 美元 = 665 人民币、1 比特币 = 399000 人民币（币价 60000 美元）、
+  1 比特币 = 20 以太坊（币价 3000 美元），全部通过；无价返回 null，不编造。
+- `LIVE_CONVERTER=1 node tests/converter.test.js`：**40 组全过**。实网 getFxRates
+  ok，汇率表覆盖 ≥150 种（调试复核 165 种，补全 151 种，来源
+  Frankfurter / ECB、open.er-api.com）；USD/CNY、USD/THB 为数字。
+  注意：第一次实网跑时补全请求瞬时失败一次（只剩 Yahoo 14 对），重跑即通过；
+  补全失败时按设计优雅降级为仅主源货币，不编造、不报错中断。
+- `node tests/finance-core.test.js`：**36 组全过**；`node tests/finance-core-v3.test.js`：
+  **153 组全过**；`node tests/fx-fallback.test.js`：**25 组全过**；
+  `node tests/yahoo-quotes.test.js`：**9 组全过**（核心逻辑未动，重跑确认）。
+- 货币名表核对：`CURRENCY_NAMES` 166 条与 er-api 全表逐一核对，无缺失、无多余；
+  CLF 无中文名，显示英文名 + 代码，不编造。
+- 测试中发现并修复 1 个真问题：子序列匹配分值高于 1 位容错，导致“bjtb”先命中
+  巴基斯坦卢比（bajisitanlubi 含子序列）；已把容错匹配分值提到子序列之上，
+  “bjtb”现正确首选比特币。另修复测试本身 1 处笔误（断言用的 RATES 里本就有 THB）。
+- 本地 http.server：15 个文件全部 200（含新增 tests/converter.test.js）。
+
+## 28. v3.5 未在本地验证的项
+
+- 浏览器端：兑换搜索框的实际输入体验（手机端键盘/下拉）、离线缓存的真实断网
+  表现（断网后刷新页面、退出重进、缓存超过 7 天的提示）、无缓存断网的提示、
+  localStorage 持久化、TradingView widget 渲染、文件导入导出点击操作、浏览器通知
+  弹出，均需真实浏览器确认（无浏览器实测环境），需 Tom 打开页面并实际断网测试。
+- 线上部署：尚未在 GitHub Pages / Vercel / Netlify / Cloudflare Pages 部署过；
+  deploy/ 由打包脚本生成并同步，见第 17 节。
+- 详见 DETACHMENT-TEST.md v3.5 重测。

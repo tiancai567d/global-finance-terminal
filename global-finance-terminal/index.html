@@ -28,9 +28,17 @@
       <h2>金融产品兑换</h2>
       <div class="form">
         <input id="fx-amount" type="number" min="0" step="any" value="100" aria-label="金额">
-        <select id="fx-from" aria-label="从"></select>
+      </div>
+      <div class="form" style="margin-top:8px">
+        <div class="fx-picker">
+          <input id="fx-from-search" type="search" placeholder="搜索货币：美元 / USD / meiyuan" aria-label="搜索从货币">
+          <select id="fx-from" aria-label="从"></select>
+        </div>
         <span>→</span>
-        <select id="fx-to" aria-label="到"></select>
+        <div class="fx-picker">
+          <input id="fx-to-search" type="search" placeholder="搜索货币：人民币 / CNY / renminbi" aria-label="搜索到货币">
+          <select id="fx-to" aria-label="到"></select>
+        </div>
       </div>
       <div id="fx-result">加载汇率中…</div>
       <div class="form" style="margin-top:8px">
@@ -40,7 +48,7 @@
         <button class="btn secondary quick-fx" data-to="HKD">HKD</button>
         <button class="btn secondary quick-fx" data-to="USD">USD</button>
       </div>
-      <p class="small muted">支持 USD / EUR / GBP / CNY / HKD / JPY / THB / AUD / CAD / SGD / KRW。汇率来自 Yahoo Finance（刷新后更新），备用 Frankfurter (ECB) / open.er-api.com（日更）。</p>
+      <p class="small muted">支持全球货币（含 12 种加密货币），可按中文全名、代码、英文名或拼音搜索；只显示当下有价的货币。汇率来自 Yahoo Finance（刷新后更新），备用 Frankfurter (ECB) / open.er-api.com（日更）。离线时自动用缓存汇率兑换（结果标“约”），并标注缓存时间；缓存超过 7 天会提示“缓存较旧”。</p>
     </section>
 
     <section>

@@ -176,5 +176,5 @@ window.GFT_CONFIG = {
     { id:'ALL', label:'ALL', interval:'M' }
   ],
 
-  storageKeys: { watchlist:'gft.watchlist.v1', holdings:'gft.holdings.v1', alerts:'gft.alerts.v1', settings:'gft.settings.v1' }
+  storageKeys: { watchlist:'gft.watchlist.v1', holdings:'gft.holdings.v1', alerts:'gft.alerts.v1', settings:'gft.settings.v1', fxCache:'gft.fx-cache.v1' }
 };

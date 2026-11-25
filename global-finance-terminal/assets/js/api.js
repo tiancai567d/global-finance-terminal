@@ -97,52 +97,84 @@
     return { rates:j.rates, sourceUpdatedAt:j.date ? new Date(j.date+'T00:00:00') : new Date() };
   }
 
+  // er-api 全表（约 166 种货币，USD 基准，失败抛错由调用方接住）
+  async function fetchErApiRates(){
+    var f = await U.fetchJSON(CFG.fx.fallback, TIMEOUT);
+    if(!f || f.result!=='success' || !f.rates) throw new Error('er-api 返回为空');
+    return { rates:f.rates, sourceUpdatedAt:f.time_last_update_utc ? new Date(f.time_last_update_utc) : new Date() };
+  }
+
+  // v3.5：补全缺失货币（全球货币兑换用）。先 Frankfurter（约 30 种），
+  // 再 er-api（全表约 166 种），把 rates 里还没有的货币逐个补上；
+  // 两个源都失败时返回已补的部分（不抛错，不影响主源成功）。
+  // 返回 { added:[代码], sources:[来源名] }，均为 USD 基准。
+  async function fillMissingRates(rates, skipFrankfurter){
+    var added = [], sources = [];
+    var known = Object.keys(FC.CURRENCY_NAMES || {});
+    function missing(){
+      return known.filter(function(c){ return c !== 'USD' && rates[c] === undefined; });
+    }
+    if(!skipFrankfurter){
+      try{
+        var fr = await fetchFrankfurterRates();
+        var got = false;
+        missing().forEach(function(c){
+          if(fr.rates[c] !== undefined){ rates[c] = fr.rates[c]; added.push(c); got = true; }
+        });
+        if(got) sources.push('Frankfurter / ECB');
+      }catch(eFr){ /* 补全失败：跳过该源 */ }
+    }
+    if(missing().length){
+      try{
+        var er = await fetchErApiRates();
+        var got2 = false;
+        missing().forEach(function(c){
+          if(er.rates[c] !== undefined){ rates[c] = er.rates[c]; added.push(c); got2 = true; }
+        });
+        if(got2) sources.push('open.er-api.com');
+      }catch(eEr){ /* 补全失败：其余货币暂无汇率 */ }
+    }
+    return { added: added, sources: sources };
+  }
+
   async function getFxRates(base){
     base = base || 'USD';
     var yahooErr = null, frankErr = null;
-    // 1) Yahoo 日内主源
+    // 1) Yahoo 日内主源；其余货币用 Frankfurter → er-api 补全到全球全表
     try{
       var y = await getYahooFxRates();
       if(y){
         var rates = {};
         Object.keys(y.rates).forEach(function(k){ rates[k] = y.rates[k]; });
-        var filledCurrencies = [];
-        // 其余货币（目录内但 Yahoo 未覆盖的）用 Frankfurter 全表补全；补不到就空缺
-        var needFill = (CFG.currencies || []).filter(function(c){ return c !== 'USD' && rates[c] === undefined; });
-        if(needFill.length){
-          try{
-            var fill = await fetchFrankfurterRates();
-            needFill.forEach(function(c){
-              if(fill.rates[c] !== undefined){ rates[c] = fill.rates[c]; filledCurrencies.push(c); }
-            });
-          }catch(eFill){ /* 补全失败：其余货币暂无汇率，不影响 Yahoo 主源成功 */ }
-        }
+        var fill = await fillMissingRates(rates);
         try{ rates = rebaseRates(rates, base); }catch(eRb){ throw new Error('Yahoo 汇率缺少基准货币 '+base); }
         var nowY = new Date();
         return { ok:true, kind:'intraday', source:'Yahoo Finance', fallback:false, fetchedAt:nowY,
           sourceUpdatedAt:y.sourceUpdatedAt, updatedAt:y.sourceUpdatedAt, base:base, rates:rates,
-          pairChanges:y.pairChanges, filledFrom: filledCurrencies.length ? 'Frankfurter / ECB' : null,
-          filledCurrencies: filledCurrencies };
+          pairChanges:y.pairChanges, filledFrom: fill.added.length ? fill.sources.join('、') : null,
+          filledCurrencies: fill.added };
       }
       yahooErr = new Error('Yahoo 日内价核心货币对未取全');
     }catch(eY){ yahooErr = eY; }
-    // 2) Frankfurter 全表（日更备用）
+    // 2) Frankfurter 全表（日更备用）；其余货币再用 er-api 补全
     try{
       var fr = await fetchFrankfurterRates();
+      var rates2 = {};
+      Object.keys(fr.rates).forEach(function(k){ rates2[k] = fr.rates[k]; });
+      var fill2 = await fillMissingRates(rates2, true); // Frankfurter 已取过，只补 er-api
       var now1 = new Date();
       return { ok:true, kind:'fx', source:'Frankfurter / ECB', fallback:true, fetchedAt:now1,
         sourceUpdatedAt:fr.sourceUpdatedAt, updatedAt:fr.sourceUpdatedAt, base:base,
-        rates:rebaseRates(fr.rates, base), pairChanges:{}, filledFrom:null, filledCurrencies:[] };
+        rates:rebaseRates(rates2, base), pairChanges:{},
+        filledFrom: fill2.added.length ? fill2.sources.join('、') : null, filledCurrencies: fill2.added };
     }catch(e1){ frankErr = e1; }
-    // 3) er-api（日更备用）
+    // 3) er-api 全表（日更备用，约 166 种）
     try{
-      var f = await U.fetchJSON(CFG.fx.fallback, TIMEOUT);
-      if(!f || f.result!=='success' || !f.rates) throw new Error('备用汇率接口返回为空');
+      var er = await fetchErApiRates();
       var now2 = new Date();
       return { ok:true, kind:'fx', source:'open.er-api.com (备用)', fallback:true, fetchedAt:now2,
-        sourceUpdatedAt:f.time_last_update_utc ? new Date(f.time_last_update_utc) : now2,
-        updatedAt:f.time_last_update_utc ? new Date(f.time_last_update_utc) : now2, base:base,
-        rates:rebaseRates(f.rates, base), pairChanges:{}, filledFrom:null, filledCurrencies:[] };
+        sourceUpdatedAt:er.sourceUpdatedAt, updatedAt:er.sourceUpdatedAt, base:base,
+        rates:rebaseRates(er.rates, base), pairChanges:{}, filledFrom:null, filledCurrencies:[] };
     }catch(e2){
       return { ok:false, error:'汇率接口不可用：Yahoo：'+(yahooErr ? yahooErr.message : '未取全')+'；Frankfurter：'+(frankErr ? frankErr.message : '未知')+'；备用：'+e2.message };
     }
