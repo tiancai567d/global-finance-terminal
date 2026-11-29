@@ -91,10 +91,12 @@
   }
 
   // Frankfurter 全表（取 USD 基准，失败抛错由调用方接住）
+  // asOf 取 rates 日期当天约 16:00 CET（ECB 参考价发布时间），而不是 00:00：
+  // 00:00 会把刚取回的日更价多算约 16 小时年龄，导致每天下午/周末即判过期。
   async function fetchFrankfurterRates(){
     var j = await U.fetchJSON(CFG.fx.primary + '?base=USD', TIMEOUT);
     if(!j || !j.rates) throw new Error('Frankfurter 返回为空');
-    return { rates:j.rates, sourceUpdatedAt:j.date ? new Date(j.date+'T00:00:00') : new Date() };
+    return { rates:j.rates, sourceUpdatedAt:j.date ? new Date(j.date+'T16:00:00+01:00') : new Date() };
   }
 
   // er-api 全表（约 166 种货币，USD 基准，失败抛错由调用方接住）

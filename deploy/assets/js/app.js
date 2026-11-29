@@ -188,6 +188,29 @@
   function loadFxCache(){
     try{ return U.store.get(CFG.storageKeys.fxCache, null); }catch(e){ return null; }
   }
+  // 缓存读入 state（离线态，供入口与刷新失败回落共用；纯读缓存，不改写）。
+  // 返回 { fx, crypto }：各为是否读到了可用缓存。缓存的 sourceUpdatedAt 原样保留，
+  // 过期仍按源更新时间 36 小时判定，不拿缓存写入时间冒充新鲜。
+  function applyFxCache(){
+    var c = loadFxCache();
+    var applied = { fx: false, crypto: false };
+    if(c && c.fx && c.fx.rates && Object.keys(c.fx.rates).length){
+      state.fx = { ok:true, offline:true, kind: c.fx.kind || 'fx', source: c.fx.source || '缓存',
+        fallback:true, fetchedAt: new Date(c.fx.savedAt),
+        sourceUpdatedAt: c.fx.sourceUpdatedAt ? new Date(c.fx.sourceUpdatedAt) : new Date(c.fx.savedAt),
+        updatedAt: c.fx.sourceUpdatedAt ? new Date(c.fx.sourceUpdatedAt) : new Date(c.fx.savedAt),
+        base:'USD', rates: c.fx.rates, pairChanges: c.fx.pairChanges || {},
+        filledFrom:null, filledCurrencies:[], cacheSavedAt: c.fx.savedAt };
+      state.offlineFx = true; applied.fx = true;
+    }
+    if(c && c.crypto && c.crypto.data && Object.keys(c.crypto.data).length){
+      state.crypto = { ok:true, offline:true, source: c.crypto.source || '缓存',
+        fetchedAt: new Date(c.crypto.savedAt), sourceUpdatedAt: new Date(c.crypto.savedAt),
+        updatedAt: new Date(c.crypto.savedAt), data: c.crypto.data, cacheSavedAt: c.crypto.savedAt };
+      state.offlineCrypto = true; applied.crypto = true;
+    }
+    return applied;
+  }
   function saveFxCache(){
     try{
       var prev = loadFxCache() || {};
@@ -250,8 +273,10 @@
     sel.innerHTML = list.map(function(x){
       return '<option value="'+esc(x.code)+'"'+(x.code === cur ? ' selected' : '')+'>'+esc(FC.currencyDisplayName(x))+'</option>';
     }).join('');
-    if(cur && sel.value !== cur){
-      // 当前选中项已无价（被移出列表）：回落到默认货币对
+    if(!cur || sel.value !== cur){
+      // 无已选值（首次渲染：init 里在选项生成前设 value 不生效）或当前选中项
+      // 已无价（被移出列表）：回落到默认货币对，而不是取列表首项（否则到账货币
+      // 永远是 USD，默认 CNY 丢失）。
       sel.value = side === 'from' ? CFG.defaultFrom : CFG.defaultTo;
     }
   }
@@ -292,6 +317,9 @@
     var offline = fxCached || cryptoCached;
     var approx = offline ? '约 ' : '';
     var note;
+    // 缓存是否真的过期：按源更新时间 36 小时判定（不按缓存写入时间）；只有真过期
+    // 才提示重新刷新，未过期只标“离线缓存”“约”，不挡数字显示。
+    var fxStale = !!(state.fx && isResultStale(state.fx.kind || 'fx', state.fx));
     if(offline){
       var times = [];
       var srcs = [];
@@ -301,13 +329,14 @@
       var st = FC.offlineCacheStatus(oldest, Date.now());
       var days = st.ageMs === null ? null : Math.floor(st.ageMs / (24*60*60*1000));
       note = '离线缓存汇率' + (srcs.length ? '（' + srcs.join('；') + '，缓存于 ' + (oldest ? U.formatLocalTime(new Date(oldest)) : '--') + '）' : '（缓存于 ' + (oldest ? U.formatLocalTime(new Date(oldest)) : '--') + '）')
-        + '，仅供参考，大概汇率' + (st.old ? ' · 缓存较旧（' + days + ' 天前），仅供参考' : '');
+        + '，仅供参考，大概汇率' + (st.old ? ' · 缓存较旧（' + days + ' 天前），仅供参考' : '')
+        + (fxStale ? ' · 数据已过期，请点手动刷新' : '');
     } else {
       var fxLabel = state.fx ? FC.freshnessLabel(state.fx.kind || 'fx', state.fx.sourceUpdatedAt) : '';
-      if(state.fx && state.fx.fallback && state.fx.kind === 'fx') fxLabel = '日更（备用）';
+      if(state.fx && state.fx.fallback && state.fx.kind === 'fx' && !fxStale) fxLabel = '日更（备用）';
       var filledNote = (state.fx && state.fx.filledCurrencies && state.fx.filledCurrencies.length)
         ? ' · 其余 ' + state.fx.filledCurrencies.length + ' 种货币用 ' + (state.fx.filledFrom || '') + '（日更）补全' : '';
-      note = '来源：' + (state.fx ? state.fx.source : '—') + ' · 状态：' + fxLabel + ' · 更新：' + U.formatLocalTime(state.fx ? state.fx.sourceUpdatedAt : null) + filledNote;
+      note = '来源：' + (state.fx ? state.fx.source : '—') + ' · 状态：' + fxLabel + (fxStale ? '，请点手动刷新' : '') + ' · 更新：' + U.formatLocalTime(state.fx ? state.fx.sourceUpdatedAt : null) + filledNote;
     }
     out.innerHTML = U.formatNumber(amt,2)+' '+esc(fromLabel)+' = <strong>'+approx+U.formatNumber(res.value, convDecimals(res.value))+' '+esc(toLabel)+'</strong><br><span class="small muted">1 '+esc(fromLabel)+' = '+approx+U.formatNumber(res.rate, convDecimals(res.rate))+' '+esc(toLabel)+' · '+esc(note)+'</span>';
   }
@@ -918,29 +947,17 @@
     var fxP=API.getFxRates('USD'), cP=API.getCryptoPrices(), gP=API.getMetalPrice('gold'), sP=API.getMetalPrice('silver'), mP=API.getCryptoMarkets();
     var fx=await fxP, c=await cP, g=await gP, s=await sP, m=await mP;
     // 汇率：在线失败时用离线缓存（v3.5），并明确标注；无缓存则保留错误对象
+    var cacheUsed = null;
     if(fx && fx.ok){ state.fx = fx; state.offlineFx = false; }
     else {
-      var cacheFx = loadFxCache();
-      if(cacheFx && cacheFx.fx && cacheFx.fx.rates && Object.keys(cacheFx.fx.rates).length){
-        state.fx = { ok:true, offline:true, kind: cacheFx.fx.kind || 'fx', source: cacheFx.fx.source || '缓存',
-          fallback:true, fetchedAt: new Date(cacheFx.fx.savedAt),
-          sourceUpdatedAt: cacheFx.fx.sourceUpdatedAt ? new Date(cacheFx.fx.sourceUpdatedAt) : new Date(cacheFx.fx.savedAt),
-          updatedAt: cacheFx.fx.sourceUpdatedAt ? new Date(cacheFx.fx.sourceUpdatedAt) : new Date(cacheFx.fx.savedAt),
-          base:'USD', rates: cacheFx.fx.rates, pairChanges: cacheFx.fx.pairChanges || {},
-          filledFrom:null, filledCurrencies:[], cacheSavedAt: cacheFx.fx.savedAt };
-        state.offlineFx = true;
-      } else { state.fx = fx; state.offlineFx = false; }
+      cacheUsed = applyFxCache();
+      if(!cacheUsed.fx){ state.fx = fx; state.offlineFx = false; }
     }
     // 加密价：同理用缓存
     if(c && c.ok){ state.crypto = c; state.offlineCrypto = false; }
     else {
-      var cacheC = loadFxCache();
-      if(cacheC && cacheC.crypto && cacheC.crypto.data && Object.keys(cacheC.crypto.data).length){
-        state.crypto = { ok:true, offline:true, source: cacheC.crypto.source || '缓存',
-          fetchedAt: new Date(cacheC.crypto.savedAt), sourceUpdatedAt: new Date(cacheC.crypto.savedAt),
-          updatedAt: new Date(cacheC.crypto.savedAt), data: cacheC.crypto.data, cacheSavedAt: cacheC.crypto.savedAt };
-        state.offlineCrypto = true;
-      } else { state.crypto = c; state.offlineCrypto = false; }
+      if(!cacheUsed) cacheUsed = applyFxCache();
+      if(!cacheUsed.crypto){ state.crypto = c; state.offlineCrypto = false; }
     }
     state.gold=g; state.silver=s; state.markets=m; state.lastRefresh=new Date();
     saveFxCache(); // 成功取到的写入缓存（失败侧不覆盖旧缓存）
@@ -983,10 +1000,14 @@
       var w = $('price-categories');
       if(w) w.innerHTML = '<p class="down small">产品目录加载失败（已用内置最小目录）。请检查网络后刷新。</p>';
     }
+    // v3.5.1-fix2：进入先把缓存读进 state 并立即显示换算结果（标“离线缓存”），
+    // 再由 refreshAll() 后台静默刷新；无缓存时仍显示“加载汇率中…”，不等取价。
+    var cacheOnEntry = applyFxCache();
     rebuildConverterList();
     var cur=$('fx-from'), to=$('fx-to');
     cur.value=CFG.defaultFrom; to.value=CFG.defaultTo;
     renderConverterOptions('from'); renderConverterOptions('to');
+    if(cacheOnEntry.fx || cacheOnEntry.crypto) renderConverter();
     ['fx-amount','fx-from','fx-to'].forEach(function(id){ $(id).addEventListener('input', renderConverter); $(id).addEventListener('change', renderConverter); });
     ['fx-from-search','fx-to-search'].forEach(function(id){
       var el = $(id); if(!el) return;

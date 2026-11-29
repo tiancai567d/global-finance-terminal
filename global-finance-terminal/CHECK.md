@@ -388,3 +388,46 @@ README.md、CHECK.md、DETACHMENT-TEST.md。（测试服务器已停止，端口
   yahoo-quotes 9 组、converter 50 组、watchlist-persist 28 组。
 - 本地 http.server：11 个文件全部 200。
 - 未验证：真实浏览器里的黄金行与详情页人民币价显示（需 Tom 在页面上确认）。
+
+## §31 v3.5.1-fix2 兑换区入口：每次都显示过期、刷新前无显示（2026-11-29）
+
+- 用户反馈：每次进入兑换区都显示“数据已过期要重新刷新”，刷新之前什么都不显示。
+- 根因（jsdom 端到端复现，真实 app.js，复现脚本 /tmp/gft-conv-repro/repro.js）：
+  A. 入口不读缓存（主因）：`init` 只调 `refreshAll()`，缓存 `gft.fx-cache.v1`
+     只在网络取价失败后才回落使用；刷新完成前兑换区只有“加载汇率中…”，无数字。
+     复现：1 小时前缓存 + 网络 1.5s 后失败，进入 300ms 后 `#fx-result` 仍为
+     “加载汇率中…”。
+  B. Frankfurter asOf 取 rates 日期 00:00：比 ECB 实际发布时间（约 16:00 CET）
+     早约 16 小时，刚取回的日更价每天下午/周末即被判过期（36h 阈值）。实测：
+     周日 2026-11-29 10:00 CST，Frankfurter 最新日期为上周五 2026-11-27，
+     00:00 asOf 距今 50.0h（判过期），16:00 CET asOf 距今 35.0h（未过期）；
+     Yahoo USDCNY 同期仅 4.5h，说明主源本身新鲜，过期全由 asOf 错算导致。
+  C. 默认到账货币 CNY 丢失：`init` 在选项生成前设 `to.value='CNY'` 不生效，
+     `renderConverterOptions` 又取列表首项，兑换默认变成 USD→USD。
+- 修复（只改便携版与共享文件；未碰 Space、Xe 视觉、汇率/持仓/预警/排行逻辑）：
+  - `assets/js/app.js`：抽出 `applyFxCache()`（缓存读入 state，离线态；
+    刷新失败回落与入口共用）；`init` 先读缓存、重建兑换列表、立即 `renderConverter()`
+    显示缓存换算（标“离线缓存汇率，仅供参考”与缓存时间），再由 `refreshAll()`
+    后台静默刷新；无缓存时仍显示“加载汇率中…”，不提前报“暂无缓存汇率”。
+  - `assets/js/api.js`：`fetchFrankfurterRates` 的 `sourceUpdatedAt` 改为
+    rates 日期当天 16:00 CET（`T16:00:00+01:00`），即 ECB 参考价发布时间。
+  - `assets/js/app.js`：`renderConverterOptions` 无已选值时按默认货币对选中
+    （从 USD、到 CNY），不再取列表首项；`renderConverter` 离线分支按源更新时间
+    36h 判定，真过期才追加“数据已过期，请点手动刷新”（数字照常显示），超 7 天
+    仍提示“缓存较旧”；在线分支过期时同样追加提示，且备用源标签不再把“过期”
+    盖成“日更（备用）”。36h 阈值与 7 天提示均未改。
+- 验证：`node --check` 全部 JS 通过；新回归 `tests/converter-entry.test.js`
+  **25 组全过**（Part 1：Frankfurter asOf 为 15:00 UTC、周五日更价周日上午未过期、
+  旧 00:00 asOf 会判过期、1h/10h 不过期、40h 过期、8 天提示较旧；
+  Part 2 jsdom 真实 app.js：进入 300ms 即显缓存 665.44 并标离线缓存、默认 USD→CNY、
+  40h 缓存仍显数字并提示过期、8 天缓存提示较旧且仍显数字、无缓存时显示加载中、
+  点手动刷新后更新为新价 660.00 并标刷新后更新）；现有测试重跑全过：
+  finance-core 36 组、finance-core-v3 162 组、fx-fallback 25 组、yahoo-quotes 9 组、
+  converter 50 组、watchlist-persist 28 组。
+- 本地 http.server：12 个文件全部 200（含新增 tests/converter-entry.test.js）。
+- 过渡说明：修复前已存的缓存里 `sourceUpdatedAt` 仍是旧 00:00 值，首次进入可能
+  仍提示一次过期（数字照常显示）；下一次取价成功即按新 16:00 CET 重写缓存，
+  此后不再误判。
+- 未验证：真实浏览器里的进入即显缓存、点手动刷新后的实际显示（jsdom 已验逻辑，
+  需 Tom 在页面上确认）；jsdom 依赖在 /tmp/gft-conv-repro/node_modules（临时目录，
+  丢了可重装：npm install jsdom --prefix /tmp/gft-conv-repro）。
