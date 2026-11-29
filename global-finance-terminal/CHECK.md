@@ -369,3 +369,22 @@ README.md、CHECK.md、DETACHMENT-TEST.md。（测试服务器已停止，端口
 - 未验证：真实浏览器里的标签恢复与“其他”标签点按（jsdom 已验逻辑，需 Tom 在页面上确认）。
 - 另注意：localStorage 按源（域名+端口）隔离——若用不同地址/端口打开页面，自选互不
   可见，看起来也像“消失”，这是浏览器机制不是 bug；请固定用同一个部署地址打开。
+
+## §30 v3.5.1 黄金人民币价（元/克，2026-11-29）
+- 只加黄金，不动白银：贵金属列表黄金行在美元价（美元/盎司）之外另显人民币价，
+  详情页黄金同步显示（同一换算逻辑）。
+- 换算：人民币价 = 美元价 ÷ 31.1034768（1 金衡盎司 = 31.1034768 克）× USD/CNY，
+  USD/CNY 用兑换区同一张汇率表（state.fx.rates，优先日内价；离线时为缓存汇率，
+  标注里加“离线缓存汇率”）。显示格式“¥780/克”，小字标注“按 USD/CNY 6.6449 换算，
+  黄金来源 gold-api”。实测数验证：3650 ÷ 31.1034768 × 6.6449 = 779.78 → ¥780/克。
+- 无价处理：汇率取不到显示“暂无人民币价”，不编造数字；金价本身取不到/过期时
+  整行按现有“不可用”/“数据过期”处理，不显示人民币价。
+- 改动：`shared/js/finance-core.js` 新增纯函数 `goldCnyPerGram`（无效值返回 null）
+  与常量 `TROY_OUNCE_GRAMS`；`assets/js/app.js` 新增 `goldCnyInfo()`，`rowHtml`
+  与 `renderDetailHeader` 各加一处显示；`index.html` 详情页新增 `#detail-gold-cny` 容器。
+- 验证：`node --check` 全部 JS 通过；`tests/finance-core-v3.test.js` 新增 9 组
+  （3650 × 6.6449 ≈ 780、精确值 779.78、汇率/金价缺失/0/负数均为 null），153 组
+  → 162 组全过；其余测试重跑全过：finance-core 36 组、fx-fallback 25 组、
+  yahoo-quotes 9 组、converter 50 组、watchlist-persist 28 组。
+- 本地 http.server：11 个文件全部 200。
+- 未验证：真实浏览器里的黄金行与详情页人民币价显示（需 Tom 在页面上确认）。

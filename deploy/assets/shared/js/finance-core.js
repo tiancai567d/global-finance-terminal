@@ -1014,6 +1014,17 @@
     return { value: amt * rate, rate: rate };
   }
 
+  /* 黄金人民币价（v3.5.1，纯函数）：美元价（美元/金衡盎司）→ 元/克。
+     人民币价 = 美元价 ÷ 31.1034768（1 金衡盎司 = 31.1034768 克）× USD/CNY 汇率。
+     任一值无效（缺失/≤0/非数字）返回 null，不编造数字。 */
+  var TROY_OUNCE_GRAMS = 31.1034768;
+  function goldCnyPerGram(usdPerOz, usdCny) {
+    var p = toNumber(usdPerOz);
+    var r = toNumber(usdCny);
+    if (p === null || r === null || p <= 0 || r <= 0) return null;
+    return p / TROY_OUNCE_GRAMS * r;
+  }
+
   /* 离线缓存状态（纯函数）：savedAt 为缓存写入时间（毫秒时间戳或日期）。
      返回 { ageMs, old, usable }；old 表示超过 7 天（标注“缓存较旧”）。 */
   function offlineCacheStatus(savedAt, nowMs) {
@@ -1070,6 +1081,8 @@
     searchCurrencies: searchCurrencies,
     listConverterCurrencies: listConverterCurrencies,
     convertWithCrypto: convertWithCrypto,
+    TROY_OUNCE_GRAMS: TROY_OUNCE_GRAMS,
+    goldCnyPerGram: goldCnyPerGram,
     offlineCacheStatus: offlineCacheStatus,
     holdingsToCSV: holdingsToCSV,
     holdingsFromCSV: holdingsFromCSV,

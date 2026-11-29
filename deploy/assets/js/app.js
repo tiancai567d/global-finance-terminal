@@ -166,6 +166,19 @@
     if(info.kind === 'index' || info.kind === 'us-stock' || info.kind === 'cn-stock' || info.kind === 'hk-stock') return '实时/延迟以 TradingView 为准';
     return '';
   }
+  /* 黄金人民币价（v3.5.1）：美元价（美元/盎司）→ 元/克，用兑换区同一张汇率表
+     （state.fx.rates，优先日内价；离线时为缓存汇率，调用方在标注里说明）。
+     返回 { value, rate, fxOffline }；金价本身无价/过期返回 null（整行按现有
+     “不可用”/“数据过期”处理）；金价有但汇率缺失返回 { value:null, rate:null }，
+     调用方显示“暂无人民币价”，不编造数字。 */
+  function goldCnyInfo(){
+    var info = priceInfo('gold');
+    if(!info || info.price === null || info.price === undefined) return null;
+    var rate = (state.fx && state.fx.ok && state.fx.rates) ? Number(state.fx.rates.CNY) : NaN;
+    var value = FC.goldCnyPerGram(info.price, rate);
+    return { value: value, rate: (Number.isFinite(rate) && rate > 0) ? rate : null,
+      fxOffline: !!(state.fx && state.fx.offline) };
+  }
 
   /* ---------- 兑换区（v3.5：全球货币搜索 + 离线缓存汇率） ---------- */
   // 缓存结构 { fx:{rates,kind,source,sourceUpdatedAt,pairChanges,savedAt},
@@ -418,6 +431,17 @@
       changeHtml = info.change === null || info.change === undefined
         ? '<span class="muted">--</span>'
         : '<span class="'+(info.change >= 0 ? 'up' : 'down')+'">'+U.formatPct(info.change)+'</span>';
+      // v3.5.1：黄金另显人民币价（元/克），美元价（美元/盎司）保留不动；只加黄金
+      if(FC.normalizeSymbol(r.watch.symbol, 'portable') === 'gold'){
+        var g = goldCnyInfo();
+        if(g && g.value !== null){
+          priceHtml += '<br><span class="small">¥' + esc(U.formatNumber(g.value, 0)) + '/克</span>'
+            + ' <span class="small muted">按 USD/CNY ' + esc(U.formatNumber(g.rate, 4)) + ' 换算，黄金来源 gold-api'
+            + (g.fxOffline ? ' · 离线缓存汇率' : '') + '</span>';
+        } else if(g){
+          priceHtml += '<br><span class="small muted">暂无人民币价</span>';
+        }
+      }
     }
     var star = r.watch.favorite ? '★' : '☆';
     return '<div class="row price-row" data-open="'+esc(r.watch.symbol)+'" style="cursor:pointer">'
@@ -763,6 +787,18 @@
     $('detail-change').innerHTML = info.change === null || info.change === undefined
       ? '<span class="muted">24h 涨跌幅 --</span>'
       : '<span class="'+(info.change>=0?'up':'down')+'">24h '+U.formatPct(info.change)+'</span>';
+    // v3.5.1：详情页黄金同步显示人民币价（与列表同一换算逻辑）；非黄金清空
+    var gcEl = $('detail-gold-cny');
+    if(gcEl){
+      if(FC.normalizeSymbol(sym, 'portable') === 'gold' && info.price !== null && info.price !== undefined && !info.stale){
+        var g2 = goldCnyInfo();
+        gcEl.innerHTML = (g2 && g2.value !== null)
+          ? '人民币价：<strong>¥' + esc(U.formatNumber(g2.value, 0)) + '/克</strong> <span class="small muted">按 USD/CNY ' + esc(U.formatNumber(g2.rate, 4)) + ' 换算，黄金来源 gold-api' + (g2.fxOffline ? ' · 离线缓存汇率' : '') + '</span>'
+          : '<span class="muted">暂无人民币价</span>';
+      } else {
+        gcEl.innerHTML = '';
+      }
+    }
     $('detail-meta').textContent = '来源：' + info.source + ' · 状态：' + freshnessText(info)
       + (info.sourceUpdatedAt ? ' · 更新：' + U.formatLocalTime(info.sourceUpdatedAt) : '')
       + (info.error && info.error !== '价格见图表' ? ' · ' + info.error : '');

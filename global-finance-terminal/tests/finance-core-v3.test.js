@@ -271,5 +271,16 @@ eq('排行榜空输入为空', FC.rankTop([], 'gainers'), []);
 eq('新加密符号映射 cardano', FC.normalizeSymbol('cardano', 'space'), 'ADA-USD');
 eq('新加密符号映射 litecoin', FC.normalizeSymbol('litecoin', 'space'), 'LTC-USD');
 
+// 16. v3.5.1：黄金人民币价（元/克）= 美元价 ÷ 31.1034768 × USD/CNY
+eq('黄金 3650 美元/盎司 × 6.6449 ≈ 780 元/克', Math.round(FC.goldCnyPerGram(3650, 6.6449)), 780);
+eq('黄金换算 精确值 779.78', Math.round(FC.goldCnyPerGram(3650, 6.6449) * 100) / 100, 779.78);
+eq('黄金换算 1 金衡盎司 = 31.1034768 克', FC.TROY_OUNCE_GRAMS, 31.1034768);
+eq('黄金换算 汇率缺失为 null', FC.goldCnyPerGram(3650, null), null);
+eq('黄金换算 金价缺失为 null', FC.goldCnyPerGram(null, 6.6449), null);
+eq('黄金换算 金价 0 为 null', FC.goldCnyPerGram(0, 6.6449), null);
+eq('黄金换算 汇率 0 为 null', FC.goldCnyPerGram(3650, 0), null);
+eq('黄金换算 负金价为 null', FC.goldCnyPerGram(-100, 6.6449), null);
+eq('黄金换算 负汇率为 null', FC.goldCnyPerGram(3650, -1), null);
+
 console.log('\n共 ' + (pass + fail) + ' 组，通过 ' + pass + '，失败 ' + fail);
 process.exit(fail ? 1 : 0);
