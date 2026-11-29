@@ -1222,6 +1222,58 @@
     "group": ""
   },
   {
+    "symbol": "SPCX",
+    "assetClass": "us-stock",
+    "code": "SPCX",
+    "nameZh": "SpaceX 太空探索技术公司",
+    "nameEn": "Space Exploration Technologies Corp.",
+    "pinyin": "spacex tai kong tan suo ji shu gong si",
+    "exchange": "NASDAQ",
+    "exchangeZh": "",
+    "tradingViewSymbol": "NASDAQ:SPCX",
+    "currency": "USD",
+    "group": ""
+  },
+  {
+    "symbol": "ANT",
+    "assetClass": "us-stock",
+    "code": "ANT",
+    "nameZh": "Anthropic",
+    "nameEn": "Anthropic, PBC",
+    "pinyin": "anthropic",
+    "exchange": "NASDAQ",
+    "exchangeZh": "",
+    "tradingViewSymbol": "NASDAQ:ANT",
+    "currency": "USD",
+    "group": ""
+  },
+  {
+    "symbol": "SKHY",
+    "assetClass": "us-stock",
+    "code": "SKHY",
+    "nameZh": "SK海力士",
+    "nameEn": "SK hynix Inc.",
+    "pinyin": "sk hai li shi",
+    "exchange": "NASDAQ",
+    "exchangeZh": "",
+    "tradingViewSymbol": "NASDAQ:SKHY",
+    "currency": "USD",
+    "group": ""
+  },
+  {
+    "symbol": "BSP",
+    "assetClass": "us-stock",
+    "code": "BSP",
+    "nameZh": "Bending Spoons",
+    "nameEn": "Bending Spoons S.p.A.",
+    "pinyin": "bending spoons",
+    "exchange": "NASDAQ",
+    "exchangeZh": "",
+    "tradingViewSymbol": "NASDAQ:BSP",
+    "currency": "USD",
+    "group": ""
+  },
+  {
     "symbol": "600519.SS",
     "assetClass": "cn-stock",
     "code": "600519",

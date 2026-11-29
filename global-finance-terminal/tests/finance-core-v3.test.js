@@ -19,18 +19,18 @@ function has(name, arr, sym) {
   ok ? pass++ : fail++;
 }
 
-// 0. 目录规模（v3.4：258 条）
-eq('目录总数 258', CATALOG.length, 258);
+// 0. 目录规模（v3.4：258 条；v3.5.2：+SpaceX SPCX、Anthropic ANT、SK海力士 SKHY、Bending Spoons BSP → 262 条）
+eq('目录总数 262', CATALOG.length, 262);
 eq('目录指数 17+创业板指+恒生科技=19', CATALOG.filter(function (x) { return x.assetClass === 'index'; }).length, 19);
 eq('目录外汇 15', CATALOG.filter(function (x) { return x.assetClass === 'fx'; }).length, 15);
-eq('目录美股 60', CATALOG.filter(function (x) { return x.assetClass === 'us-stock'; }).length, 60);
+eq('目录美股 64', CATALOG.filter(function (x) { return x.assetClass === 'us-stock'; }).length, 64);
 eq('目录A股 100', CATALOG.filter(function (x) { return x.assetClass === 'cn-stock'; }).length, 100);
 eq('目录港股 50', CATALOG.filter(function (x) { return x.assetClass === 'hk-stock'; }).length, 50);
 eq('目录加密 12', CATALOG.filter(function (x) { return x.assetClass === 'crypto'; }).length, 12);
 eq('目录贵金属 2', CATALOG.filter(function (x) { return x.assetClass === 'metal'; }).length, 2);
 eq('目录中文名都有拼音', CATALOG.filter(function (x) { return x.nameZh && !x.nameZh.match(/^[\x00-\x7F]*$/) && !x.pinyin; }).length, 0);
 eq('目录无价格字段', CATALOG.some(function (x) { return 'price' in x; }), false);
-eq('目录 symbol 唯一', new Set(CATALOG.map(function (x) { return x.symbol; })).size, 258);
+eq('目录 symbol 唯一', new Set(CATALOG.map(function (x) { return x.symbol; })).size, 262);
 
 // 1. 搜索：中国股票（代码 / 中文名 / 拼音全拼 / 拼音首字母 / 交易所）
 has('搜索CN 代码 600519', FC.searchCatalog(CATALOG, '600519'), '600519.SS');
@@ -53,6 +53,15 @@ has('搜索US 代码 AAPL', FC.searchCatalog(CATALOG, 'AAPL'), 'AAPL');
 has('搜索US 英文名 Apple', FC.searchCatalog(CATALOG, 'Apple'), 'AAPL');
 has('搜索US 中文别名 苹果', FC.searchCatalog(CATALOG, '苹果'), 'AAPL');
 has('搜索US 代码 NVDA', FC.searchCatalog(CATALOG, 'NVDA'), 'NVDA');
+has('搜索US SpaceX spacex', FC.searchCatalog(CATALOG, 'spacex'), 'SPCX');
+has('搜索US SpaceX 代码 SPCX', FC.searchCatalog(CATALOG, 'SPCX'), 'SPCX');
+has('搜索US SpaceX 中文名 太空探索', FC.searchCatalog(CATALOG, '太空探索'), 'SPCX');
+has('搜索US SpaceX 拼音 tai kong', FC.searchCatalog(CATALOG, 'tai kong'), 'SPCX');
+has('搜索US Anthropic ant', FC.searchCatalog(CATALOG, 'ant'), 'ANT');
+has('搜索US SK海力士 代码 SKHY', FC.searchCatalog(CATALOG, 'SKHY'), 'SKHY');
+has('搜索US SK海力士 拼音 hailishi', FC.searchCatalog(CATALOG, 'hailishi'), 'SKHY');
+has('搜索US Bending Spoons 代码 BSP', FC.searchCatalog(CATALOG, 'BSP'), 'BSP');
+has('搜索US Bending Spoons 英文 bending', FC.searchCatalog(CATALOG, 'bending'), 'BSP');
 
 // 4. 搜索：其余分类 + 边界
 has('搜索指数 标普500', FC.searchCatalog(CATALOG, '标普500'), 'SPX');
@@ -60,7 +69,7 @@ has('搜索外汇 USD/CNY', FC.searchCatalog(CATALOG, 'USD/CNY'), 'USD/CNY');
 has('搜索加密 BTC', FC.searchCatalog(CATALOG, 'BTC'), 'bitcoin');
 has('搜索贵金属 黄金', FC.searchCatalog(CATALOG, '黄金'), 'gold');
 eq('搜索无结果为空数组', FC.searchCatalog(CATALOG, '不存在的股票xyz'), []);
-eq('搜索空 query 返回全部', FC.searchCatalog(CATALOG, '').length, 258);
+eq('搜索空 query 返回全部', FC.searchCatalog(CATALOG, '').length, 262);
 
 // 5. 排序
 const rows = [

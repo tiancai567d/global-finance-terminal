@@ -24,7 +24,7 @@ global-finance-terminal/
     js/api.js                数据接口层：每个来源一个函数，带超时与失败处理
     js/app.js                业务逻辑：兑换 / 7 分类价格 / 详情页 / 持仓 / 预警 / 排行 / 备份
     js/charts.js             TradingView widget 封装（默认无指标，MA/RSI/MACD 可选）
-    data/symbols.json        产品目录副本（与 ../shared/data/symbols.json 内容一致，部署打包用；v3.4 共 258 条）
+    data/symbols.json        产品目录副本（与 ../shared/data/symbols.json 内容一致，部署打包用；v3.5.2 共 262 条）
   tests/finance-core.test.js Node 单元测试（36 组）
   tests/finance-core-v3.test.js Node 单元测试 v3（153 组：搜索/排序/迁移/映射/去重/排行）
   tests/fx-fallback.test.js   Node 单元测试：汇率回落链（25 组，LIVE_FX=1 实网）
@@ -38,7 +38,7 @@ global-finance-terminal/
   css/base.css
   js/utils.js
   js/finance-core.js         共享金融核心逻辑（纯函数，浏览器与 Node 共用）
-  data/symbols.json          产品目录（258 条，Space 与便携版共用；价格不写进目录）
+  data/symbols.json          产品目录（262 条，Space 与便携版共用；价格不写进目录）
   specs/finance-terminal-v1.md  v1 规范（v1 备份仍可导入）
   specs/finance-terminal-v2.md  v2 规范（7 分类 / 自选对象 / 预警状态 / 备份 v2 / 符号映射）
 ```
@@ -189,7 +189,7 @@ python3 -m http.server 8000
    无可靠 Yahoo 代码，不进榜），覆盖指数/外汇/美股/中国股票/香港股票/加密货币；
    贵金属 gold-api 无涨跌幅数据，不进榜。本页不伪造这些标的的数字价格，持仓估值也只对
    CoinGecko / gold-api 能取到价的标的生效。Space 版有“金融报价服务”直连报价源，不受此限制。
-3. **产品目录只含主流标的**：共 258 条（指数 19、外汇 15、美股 60、中国股票 100、
+3. **产品目录只含主流标的**：共 262 条（指数 19、外汇 15、美股 64、中国股票 100、
    香港股票 50、加密货币 12、贵金属 2），不含全市场 A股（5000+ 只）；搜索不到的词明确
    显示“目录中无此产品”。搜索支持代码/中文名/拼音（全拼、去空格、首字母）/英文名/
    交易所中文名，支持部分输入模糊匹配。

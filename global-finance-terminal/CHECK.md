@@ -431,3 +431,14 @@ README.md、CHECK.md、DETACHMENT-TEST.md。（测试服务器已停止，端口
 - 未验证：真实浏览器里的进入即显缓存、点手动刷新后的实际显示（jsdom 已验逻辑，
   需 Tom 在页面上确认）；jsdom 依赖在 /tmp/gft-conv-repro/node_modules（临时目录，
   丢了可重装：npm install jsdom --prefix /tmp/gft-conv-repro）。
+
+## §32 v3.5.2 目录新增 4 只 2026 年重大 IPO（2026-11-29）
+- 背景：Tom 报 SpaceX 搜不到，自查发现目录是静态清单，会漏掉新上市公司；已立规矩：每次改目录或用户报搜不到时，先联网核实最新上市状态再回答，改完自己实测搜索 + 报价 + 读回数据再汇报。SpaceX 已于 2026-06-12 在纳斯达克上市（SPCX，IPO 价 $135，史上最大 IPO）；自查又发现另外 3 个 2026 年重大 IPO 也缺失且可报价，一并补进。Cerebras（CBRS）Space 报价服务取不到价（Yahoo 有），暂未加。
+- 新增（美股分类，shared 与便携版两份 symbols.json 同步，diff 一致；目录 258→262，美股 60→64）：
+  - SPCX：SpaceX 太空探索技术公司，Space Exploration Technologies Corp.，Nasdaq，拼音 spacex tai kong tan suo ji shu gong si；2026-06-12 上市，IPO $135。
+  - ANT：Anthropic，Anthropic, PBC，Nasdaq，拼音 anthropic（中文译名不确定，只用英文名 + 拼音）；2026-11-19 上市。
+  - SKHY：SK海力士，SK hynix Inc.，Nasdaq，拼音 sk hai li shi；2026-07-10 上市（ADR）。
+  - BSP：Bending Spoons，Bending Spoons S.p.A.，Nasdaq，拼音 bending spoons（中文译名不确定，只用英文名 + 拼音）；2026-07-01 上市。
+- 验证：`node --check` 全部 JS 通过；真实 searchCatalog 验 9 种输入全部命中且目标排第一（spacex/SPCX/太空探索/tai kong→SPCX；ant→ANT；SKHY/hailishi/海力士→SKHY；BSP/bending→BSP）；Yahoo 实网取价全部成功：SPCX $133.59（+4.83%）、ANT $91.88、SKHY $119.50、BSP $45.03；现有测试重跑全过：finance-core 36 组、finance-core-v3 171 组（162 + SPCX 4 组 + 新增 5 组）、fx-fallback 25 组、yahoo-quotes 9 组、converter 50 组、watchlist-persist 28 组、converter-entry 25 组。
+- 本地 http.server：10 个文件全部 200。
+- 未验证：真实浏览器里的搜索框输入与 SPCX 等四只的价格行显示（需 Tom 在页面上确认）。
