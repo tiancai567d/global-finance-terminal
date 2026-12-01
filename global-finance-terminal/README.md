@@ -24,12 +24,18 @@ global-finance-terminal/
     js/api.js                数据接口层：每个来源一个函数，带超时与失败处理
     js/app.js                业务逻辑：兑换 / 7 分类价格 / 详情页 / 持仓 / 预警 / 排行 / 备份
     js/charts.js             TradingView widget 封装（默认无指标，MA/RSI/MACD 可选）
+    sw.js                    Service Worker（v3.5.3 离线打开：首次联网缓存全部应用文件）
     data/symbols.json        产品目录副本（与 ../shared/data/symbols.json 内容一致，部署打包用；v3.5.2 共 262 条）
   tests/finance-core.test.js Node 单元测试（36 组）
-  tests/finance-core-v3.test.js Node 单元测试 v3（153 组：搜索/排序/迁移/映射/去重/排行）
+  tests/finance-core-v3.test.js Node 单元测试 v3（171 组：搜索/排序/迁移/映射/去重/排行/黄金人民币价/SPCX 等 4 只新股）
   tests/fx-fallback.test.js   Node 单元测试：汇率回落链（25 组，LIVE_FX=1 实网）
   tests/yahoo-quotes.test.js  Node 单元测试：Yahoo 排行价（9 组，LIVE_YAHOO=1 实网 15 组）
   tests/converter.test.js     Node 单元测试 v3.5：兑换货币搜索 / 含加密换算 / 离线缓存（50 组，LIVE_CONVERTER=1 实网）
+  tests/product-names.test.js Node 单元测试 v3.5.3：两行产品名规则（23 组）
+  tests/sw-manifest.test.js   Node 单元测试 v3.5.3：service worker 缓存清单（32 组）
+  tests/offline-open.test.js  jsdom 端到端 v3.5.3：断网第二次打开 + 两行名（20 组）
+  tests/watchlist-persist.test.js Node 单元测试：自选持久化（28 组）
+  tests/converter-entry.test.js jsdom 端到端 v3.5.1-fix2：兑换区入口即显缓存（25 组）
   docs/DESIGN-v3.md          v3 设计方案（已确认）
   README.md                  本文件
   CHECK.md                   本地自查记录
@@ -51,13 +57,20 @@ global-finance-terminal/
    加密货币，如“meiyuan”→美元、“taizhu”→泰铢、“bjtb”→比特币）；法币覆盖
    er-api 全表 166 种，加密↔法币经美元中转；只显示当下有价的货币。离线时自动用
    缓存汇率兑换（结果标“约”，并标注缓存时间；缓存超过 7 天提示“缓存较旧”）；
-   无缓存又无网时显示“暂无缓存汇率，请联网后重试”，不编造汇率。
+   无缓存又无网时显示“暂无缓存汇率，请联网后重试”，不编造汇率。v3.5.3 离线打开：
+   首次联网打开一次后，service worker 会缓存全部应用文件，之后断网也能打开页面，
+   显示上次缓存数据（汇率/加密价/贵金属/排行），顶部状态行标注“离线，显示上次缓存
+   数据（缓存于 …）”；恢复联网自动重新刷新。产品名两行显示：第一行中文名，第二行
+   英文名或代码（苹果 / AAPL、比特币 / Bitcoin、美元/人民币 / USD/CNY、标普500 /
+   S&P 500、上证指数 / SSE、黄金 / XAUUSD）。
 2. **② 实时价格**（7 分类横向标签 + 纵向产品列表，v3.2）：指数 / 外汇 / 美股 / 中国股票 /
    香港股票 / 加密货币 / 贵金属。分类名一行横向排列（手机上可横向滑动），点标签切换，
    下方单个纵向列表显示该分类的自选产品，一次只显示一个分类；默认选中指数。
    当前分类可用 ↑ ↓ 调换顺序，产品按涨跌幅/名称/价格排序，
    ★ 收藏置顶，“只看收藏”过滤。搜索框支持代码、中文名、拼音（A股，如 `gzmt`）、
-   英文名（港股/美股），搜到后点详情或“＋自选”添加；删除即移出自选。
+   英文名（港股/美股），搜到后点详情或“＋自选”添加；删除即移出自选。每行产品名两行：
+   第一行中文名，第二行英文名或代码（v3.5.3；自选、排行榜、持仓、预警、详情页标题、
+   搜索结果同样两行）。
 3. **③ 排行榜**：涨幅榜/跌幅榜，默认 Top 10，7 分类筛选，每行只显示中文名、价格、
    涨跌幅，不显示任何英文代码/缩写（如比特币、以太坊、贵州茅台、腾讯控股、阿里巴巴）。
    只排有真实价格且未过期的标的（便携版实际为加密货币；其余分类无涨跌幅
@@ -216,6 +229,10 @@ python3 -m http.server 8000
 - `GFT v3.2: horizontal tabs + Chinese-only leaderboard names`
 - `GFT v3.3: XE color scheme, de-AI look`
 - `GFT v3.5: converter search + offline FX cache`（本版）
+- `GFT v3.5.1: gold CNY per gram`
+- `GFT v3.5.1 fix: converter shows cached FX on entry`
+- `GFT v3.5.2: add SPCX, ANT, SKHY, BSP to catalog`
+- `GFT v3.5.3: offline open + two-line product names`（本版）
 
 尚未推 GitHub（本机未登录 GitHub，无远程仓库），推送步骤见 `projects/README.md`。
 不增加付费 API，不产生服务器费用。

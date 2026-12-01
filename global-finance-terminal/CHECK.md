@@ -442,3 +442,12 @@ README.md、CHECK.md、DETACHMENT-TEST.md。（测试服务器已停止，端口
 - 验证：`node --check` 全部 JS 通过；真实 searchCatalog 验 9 种输入全部命中且目标排第一（spacex/SPCX/太空探索/tai kong→SPCX；ant→ANT；SKHY/hailishi/海力士→SKHY；BSP/bending→BSP）；Yahoo 实网取价全部成功：SPCX $133.59（+4.83%）、ANT $91.88、SKHY $119.50、BSP $45.03；现有测试重跑全过：finance-core 36 组、finance-core-v3 171 组（162 + SPCX 4 组 + 新增 5 组）、fx-fallback 25 组、yahoo-quotes 9 组、converter 50 组、watchlist-persist 28 组、converter-entry 25 组。
 - 本地 http.server：10 个文件全部 200。
 - 未验证：真实浏览器里的搜索框输入与 SPCX 等四只的价格行显示（需 Tom 在页面上确认）。
+
+## §33 v3.5.3 离线打开 + 两行产品名（2026-12-01）
+- 背景：Tom 要求便携版断网也能打开；所有金融产品两行显示（第一行中文名，第二行英文名或缩写），Space 与便携版都改（Space 由主 agent 另改，本版只做便携版）。
+- 改动 1 — 离线打开：新增 `sw.js`（与 index.html 同目录，作用域整个便携版），首次联网访问缓存全部应用文件（index.html、全部 CSS/JS、symbols.json 两份）；策略为应用文件缓存优先（先给缓存、后台更新），跨域 API 不拦截（由 localStorage 缓存兜底）；缓存名 `gft-v3.5.3` 带版本号，更新后旧缓存失效（activate 只删旧版 `gft-*`，不每次清缓存）。`app.js` init 注册 SW（仅 http(s)，file:// 与 jsdom 下跳过）。断网数据：汇率/加密价沿用 v3.5 的 `gft.fx-cache.v1`，新增贵金属价与 CoinGecko 排行列表进同一缓存键（在线取到才写，离线不覆盖）；断网时价格行显示缓存价并标注“离线缓存”（加密 5 分钟、贵金属 10 分钟的过期判定对离线价跳过，标签本身说明是旧价；外汇 36 小时规则不动，过期仍按原逻辑提示）；排行榜用缓存数据照常显示；顶部状态行追加“离线，显示上次缓存数据（缓存于 …）”；恢复联网自动重新刷新。离线缓存价不触发预警（恢复联网取到新鲜价后再检查）。另修一个旧 bug：刷新时加密价失败曾全量恢复缓存，会把刚取到的新鲜汇率盖回缓存价，现改为只恢复加密价。
+- 注意：打包脚本只复制 `index.html` + `assets/`，根目录 `sw.js` 不在复制范围；同步到 deploy/ 时把 `sw.js` 一并拷入 deploy 根目录（见下）。sw.js 内共享文件写了两套路径（部署包 `assets/shared/...` 与源码 `../shared/...`），逐个试取，取到即缓存，所以源码树与部署包都能用。TradingView 图表需联网，断网时图表区保持“加载中/加载失败”提示（不编造图表）。
+- 改动 2 — 两行产品名：新增纯函数 `FinanceCore.productSubName(entry)`（规则：外汇用货币对、股票用代码、贵金属用交易代码、加密用英文名≤24 字符、指数用英文名≤12 字符否则用 symbol，英文名缺失/超长回落代码；中概股无英文名时用带后缀代码如 600519.SS）。覆盖：实时价格行、搜索结果、排行榜、持仓行、预警行（概览+管理）、详情页标题；持仓标的下拉框仍为“中文名 (代码)”单行（select 无法两行，信息相同）。样式：`.pname/.pzh/.psub`，第二行 12px XE 次要文字色 `#6c6d70`，超长省略（手机 150px、桌面 230px），行高与价格/涨跌幅协调。示例：苹果 / AAPL、比特币 / Bitcoin、美元/人民币 / USD/CNY、标普500 / S&P 500、上证指数 / SSE、黄金 / XAUUSD。
+- 验证：`node --check` 全部 JS 通过；新测试全过：`tests/product-names.test.js` **23 组**、`tests/sw-manifest.test.js` **32 组**（含 deploy 同步校验）、`tests/offline-open.test.js` **20 组**（jsdom：断网第二次打开——兑换区 665.44 + 离线缓存、状态行离线 + 缓存时间、黄金行 3,650 + ¥781/克、比特币行 59,000、排行缓存数据、搜索 SPCX 两行、详情页标题两行；无任何缓存断网时提示暂无缓存汇率、列表不空白）；现有测试重跑全过：finance-core 36 组、finance-core-v3 171 组、fx-fallback 25 组、yahoo-quotes 9 组、converter 50 组、watchlist-persist 28 组、converter-entry 25 组。测试中发现并修复：离线加密价曾因 5 分钟过期判定显示“不可用”（已改为离线价跳过判定并标注）。
+- 本地 http.server：11 个文件全部 200（含 sw.js 与 3 个新测试）。
+- 未验证：真实手机 Safari 断网打开（service worker 首次缓存、断网重开、更新后旧缓存失效，需 Tom 在手机上实测：先联网打开一次线上站，再断网重开）；GitHub Pages 上的 SW 实际注册（需上线后确认，SW 要求 https 同源，Pages 满足）。

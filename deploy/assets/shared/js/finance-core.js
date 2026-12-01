@@ -696,6 +696,32 @@
     return base.replace(/\s+/g, ' ').trim();
   }
 
+  // v3.5.3：产品第二行（英文名或代码缩写），与第一行中文名配对显示。
+  // 规则（按用户给的例子）：外汇用货币对代码（USD/CNY）；股票用代码
+  // （AAPL、600519.SS、0700.HK——用 symbol，沪深/港股带后缀才认得出）；
+  // 贵金属用交易代码（XAUUSD、XAGUSD，从 tradingViewSymbol 取冒号后一段）；
+  // 加密货币用英文名（Bitcoin，≤24 字符）；指数用英文名当它够短时
+  // （S&P 500、Nikkei 225），太长时用 symbol（SSE、DJI）。
+  // 英文名缺失或超长一律回落到代码，不编造。无条目返回 ''。
+  function productSubName(entry) {
+    if (!entry) return '';
+    var sym = entry.symbol || entry.code || '';
+    var code = entry.code || sym;
+    var en = (entry.nameEn || '').trim();
+    switch (entry.assetClass) {
+      case 'fx': return code || sym;
+      case 'metal': {
+        var tv = entry.tradingViewSymbol || '';
+        var parts = String(tv).split(':');
+        return parts.length > 1 ? parts[parts.length - 1] : (code || sym);
+      }
+      case 'us-stock': case 'cn-stock': case 'hk-stock': return sym;
+      case 'crypto': return (en && en.length <= 24) ? en : (code || sym);
+      case 'index': return (en && en.length <= 12) ? en : sym;
+      default: return (en && en.length <= 24) ? en : (code || sym);
+    }
+  }
+
   /* 8. 兑换区：全球货币（含加密货币）与离线缓存（v3.5） */
 
   // 法币中文名表：以 open.er-api.com 全表（166 种，2026-11-25 实测）为准。
@@ -1072,6 +1098,7 @@
     rankTop: rankTop,
     sortProducts: sortProducts,
     chineseDisplayName: chineseDisplayName,
+    productSubName: productSubName,
     CURRENCY_NAMES: CURRENCY_NAMES,
     OFFLINE_CACHE_MAX_AGE_MS: OFFLINE_CACHE_MAX_AGE_MS,
     CONVERTER_COMMON: CONVERTER_COMMON,

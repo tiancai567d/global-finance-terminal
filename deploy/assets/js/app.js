@@ -87,6 +87,20 @@
     var map = { 'fx-usd-cny':'美元/人民币', 'bitcoin':'比特币', 'ethereum':'以太坊', 'gold':'黄金', 'silver':'白银' };
     return map[symbol] || symbol;
   }
+  // v3.5.3 两行产品名：第一行中文名，第二行英文名/代码（FinanceCore.productSubName
+  // 定规则：外汇用货币对、股票用代码、贵金属用交易代码、加密用英文名、指数短英文名
+  // 否则用 symbol）。无目录条目时第二行用 symbol 本身。
+  function subFor(symbol){
+    var e = catalogEntry(symbol);
+    if(e) return FC.productSubName(e);
+    return FC.normalizeSymbol(symbol, 'portable');
+  }
+  function nameLinesHtml(zh, sub){
+    return '<span class="pname"><span class="pzh">'+esc(zh)+'</span><span class="psub">'+esc(sub)+'</span></span>';
+  }
+  function nameCellHtml(symbol){
+    return nameLinesHtml(displayName(symbol), subFor(symbol));
+  }
   function categoryOf(symbol){
     var e = catalogEntry(symbol);
     if(e) return e.assetClass;
@@ -118,18 +132,26 @@
     var kind = e ? e.assetClass : '';
     // 加密货币
     if(state.crypto && state.crypto.ok && state.crypto.data[s]){
-      var stale = isResultStale('crypto', state.crypto);
+      var cOffline = !!state.crypto.offline;
+      // 离线缓存价（v3.5.3）：跳过 5 分钟过期判定，直接显示缓存价并标注
+      // “离线缓存”；在线价仍按源更新时间判过期（外汇 36 小时规则不动）。
+      var stale = cOffline ? false : isResultStale('crypto', state.crypto);
       return { symbol:s, kind:'crypto', price: stale ? null : state.crypto.data[s].usd,
         change: stale ? null : state.crypto.data[s].usd_24h_change,
         source: state.crypto.source, sourceUpdatedAt: state.crypto.sourceUpdatedAt, fetchedAt: state.crypto.fetchedAt,
+        cached: cOffline,
         stale: stale, available: !stale, error: stale ? '数据过期，请刷新' : (state.crypto.fallback ? '备用 Binance，无 24h 涨跌' : '') };
     }
     // 贵金属
     if(s === 'gold' || s === 'silver'){
       var m = s === 'gold' ? state.gold : state.silver;
-      var mStale = isResultStale('metal', m);
+      var mOffline = !!(m && m.offline);
+      // 离线缓存价（v3.5.3）：跳过 10 分钟过期判定，直接显示缓存价并标注
+      // “离线缓存”（标签本身说明是旧价，不冒充新鲜）；在线价仍按源更新时间判过期。
+      var mStale = mOffline ? false : isResultStale('metal', m);
       return { symbol:s, kind:'metal', price: (m && m.ok && !mStale) ? m.price : null, change: null,
         source:'gold-api.com', sourceUpdatedAt: m && m.ok ? m.sourceUpdatedAt : null, fetchedAt: m ? m.fetchedAt : null,
+        cached: mOffline,
         stale: mStale, available: !!(m && m.ok && !mStale), error: mStale ? '数据过期，请刷新' : (m && !m.ok ? m.error : '') };
     }
     // 外汇：用汇率表交叉算价；Yahoo 日内源带当日涨跌（pairChanges），日更备用源无涨跌
@@ -189,12 +211,16 @@
     try{ return U.store.get(CFG.storageKeys.fxCache, null); }catch(e){ return null; }
   }
   // 缓存读入 state（离线态，供入口与刷新失败回落共用；纯读缓存，不改写）。
-  // 返回 { fx, crypto }：各为是否读到了可用缓存。缓存的 sourceUpdatedAt 原样保留，
-  // 过期仍按源更新时间 36 小时判定，不拿缓存写入时间冒充新鲜。
-  function applyFxCache(){
+  // 返回 { fx, crypto, metals, markets }：各为是否读到了可用缓存。缓存的
+  // sourceUpdatedAt 原样保留，过期仍按源更新时间 36 小时判定，不拿缓存写入
+  // 时间冒充新鲜。only 可指定只恢复其中几部分（如 { fx:false }），
+  // refreshAll 里金属/排行失败时用它，避免把刚取到的新鲜汇率/加密价盖回缓存。
+  function applyFxCache(only){
+    only = only || {};
+    var want = function(k){ return only[k] !== false; };
     var c = loadFxCache();
-    var applied = { fx: false, crypto: false };
-    if(c && c.fx && c.fx.rates && Object.keys(c.fx.rates).length){
+    var applied = { fx: false, crypto: false, metals: false, markets: false };
+    if(want('fx') && c && c.fx && c.fx.rates && Object.keys(c.fx.rates).length){
       state.fx = { ok:true, offline:true, kind: c.fx.kind || 'fx', source: c.fx.source || '缓存',
         fallback:true, fetchedAt: new Date(c.fx.savedAt),
         sourceUpdatedAt: c.fx.sourceUpdatedAt ? new Date(c.fx.sourceUpdatedAt) : new Date(c.fx.savedAt),
@@ -203,11 +229,33 @@
         filledFrom:null, filledCurrencies:[], cacheSavedAt: c.fx.savedAt };
       state.offlineFx = true; applied.fx = true;
     }
-    if(c && c.crypto && c.crypto.data && Object.keys(c.crypto.data).length){
+    if(want('crypto') && c && c.crypto && c.crypto.data && Object.keys(c.crypto.data).length){
       state.crypto = { ok:true, offline:true, source: c.crypto.source || '缓存',
         fetchedAt: new Date(c.crypto.savedAt), sourceUpdatedAt: new Date(c.crypto.savedAt),
         updatedAt: new Date(c.crypto.savedAt), data: c.crypto.data, cacheSavedAt: c.crypto.savedAt };
       state.offlineCrypto = true; applied.crypto = true;
+    }
+    // 贵金属缓存价（v3.5.3）：断网时价格行显示上次缓存价并标注“离线缓存”，
+    // 而不是“不可用”；过期判定在 priceInfo 里对离线价跳过（标签本身说明是旧价）。
+    if(want('metals') && c && c.metals){
+      ['gold','silver'].forEach(function(kind){
+        var mm = c.metals[kind];
+        if(mm && typeof mm.price === 'number'){
+          state[kind] = { ok:true, offline:true, source:'gold-api.com',
+            fetchedAt: new Date(mm.savedAt),
+            sourceUpdatedAt: mm.sourceUpdatedAt ? new Date(mm.sourceUpdatedAt) : new Date(mm.savedAt),
+            updatedAt: mm.sourceUpdatedAt ? new Date(mm.sourceUpdatedAt) : new Date(mm.savedAt),
+            price: mm.price, currency:'USD', cacheSavedAt: mm.savedAt };
+          applied.metals = true;
+        }
+      });
+    }
+    // 排行缓存（v3.5.3）：CoinGecko markets 列表，断网时排行榜照常显示缓存数据
+    if(want('markets') && c && c.markets && Array.isArray(c.markets.data) && c.markets.data.length){
+      state.markets = { ok:true, offline:true, source: c.markets.source || 'CoinGecko',
+        fetchedAt: new Date(c.markets.savedAt), sourceUpdatedAt: new Date(c.markets.savedAt),
+        updatedAt: new Date(c.markets.savedAt), data: c.markets.data, cacheSavedAt: c.markets.savedAt };
+      applied.markets = true;
     }
     return applied;
   }
@@ -222,7 +270,21 @@
       if(state.crypto && state.crypto.ok && !state.crypto.offline){
         prev.crypto = { data: state.crypto.data, source: state.crypto.source, savedAt: Date.now() };
       }
-      if(!prev.fx && !prev.crypto) return;
+      // 贵金属与排行缓存（v3.5.3）：在线取到价才写，离线不覆盖旧缓存
+      if(state.gold && state.gold.ok && !state.gold.offline){
+        prev.metals = prev.metals || {};
+        prev.metals.gold = { price: state.gold.price,
+          sourceUpdatedAt: state.gold.sourceUpdatedAt ? new Date(state.gold.sourceUpdatedAt).toISOString() : null, savedAt: Date.now() };
+      }
+      if(state.silver && state.silver.ok && !state.silver.offline){
+        prev.metals = prev.metals || {};
+        prev.metals.silver = { price: state.silver.price,
+          sourceUpdatedAt: state.silver.sourceUpdatedAt ? new Date(state.silver.sourceUpdatedAt).toISOString() : null, savedAt: Date.now() };
+      }
+      if(state.markets && state.markets.ok && !state.markets.offline){
+        prev.markets = { data: state.markets.data, source: state.markets.source, savedAt: Date.now() };
+      }
+      if(!prev.fx && !prev.crypto && !prev.metals && !prev.markets) return;
       U.store.set(CFG.storageKeys.fxCache, prev);
     }catch(e){ /* 缓存写失败不影响主流程 */ }
   }
@@ -400,8 +462,12 @@
       tabSource = state.fx.source;
       var fxLbl = FC.freshnessLabel(state.fx.kind || 'fx', state.fx.sourceUpdatedAt);
       if(state.fx.fallback && state.fx.kind === 'fx') fxLbl = '日更（备用）';
+      if(state.fx.offline) fxLbl = '离线缓存';
       tabState = ' · ' + fxLbl;
     }
+    // 离线缓存的分类在来源行标注“离线缓存”（v3.5.3）
+    if(catId === 'crypto' && state.crypto && state.crypto.offline) tabState = ' · 离线缓存';
+    if(catId === 'metal' && ((state.gold && state.gold.offline) || (state.silver && state.silver.offline))) tabState = ' · 离线缓存';
     var idx = order.indexOf(catId);
     var noMove = catId === 'other' || idx < 0;
     wrap.innerHTML = '<div class="price-tabbar" role="tablist">' + tabs + '</div>'
@@ -473,9 +539,12 @@
       }
     }
     var star = r.watch.favorite ? '★' : '☆';
+    // v3.5.3：产品名两行——第一行中文名，第二行英文名/代码；目录外产品第二行
+    // 追加“目录外”标记（原名保留）。
+    var sub = subFor(r.watch.symbol) + (r.entry ? '' : ' · 目录外');
     return '<div class="row price-row" data-open="'+esc(r.watch.symbol)+'" style="cursor:pointer">'
-      + '<span><button class="btn secondary star" data-fav="'+esc(r.watch.symbol)+'">'+star+'</button> '
-      + esc(r.name) + ' <span class="small muted">'+esc(r.code)+'</span>' + (r.entry ? '' : ' <span class="small muted">目录外</span>') + '</span>'
+      + '<span class="cell-name"><button class="btn secondary star" data-fav="'+esc(r.watch.symbol)+'">'+star+'</button> '
+      + nameLinesHtml(r.name, sub) + '</span>'
       + '<span>'+priceHtml+'</span><span>'+changeHtml+'</span>'
       + '<button class="btn danger" data-del="'+esc(r.watch.symbol)+'">删除</button></div>';
   }
@@ -490,7 +559,7 @@
     getWatchlist().forEach(function(w){ mine[w.symbol] = true; });
     wrap.innerHTML = results.map(function(e){
       var inList = !!mine[e.symbol];
-      return '<div class="row"><span>'+esc(e.nameZh || e.nameEn || e.symbol)+' <span class="small muted">'+esc(e.code)+' · '+esc(categoryLabel(e.assetClass))+'</span></span>'
+      return '<div class="row"><span class="cell-name">'+nameLinesHtml(e.nameZh || e.nameEn || e.symbol, FC.productSubName(e) + ' · ' + categoryLabel(e.assetClass))+'</span>'
         + '<span><button class="btn secondary" data-sopen="'+esc(e.symbol)+'">详情</button> '
         + (inList ? '<span class="small muted">已在自选</span>' : '<button class="btn" data-sadd="'+esc(e.symbol)+'">＋自选</button>') + '</span></div>';
     }).join('');
@@ -519,13 +588,15 @@
     var items = [], excludedStale = 0, excludedNoChange = 0;
     if(state.markets && state.markets.ok){
       state.markets.data.forEach(function(c){
-        var stale = FC.isStale(state.markets.fetchedAt, CFG.freshness.crypto.maxAgeMs);
+        // 离线缓存的排行数据照常用（已标注离线缓存），不按 5 分钟过期排除；
+        // 在线数据仍按抓取时间判过期。
+        var stale = state.markets.offline ? false : FC.isStale(state.markets.fetchedAt, CFG.freshness.crypto.maxAgeMs);
         if(stale){ excludedStale++; return; }
         if(typeof c.price_change_percentage_24h !== 'number'){ excludedNoChange++; return; }
         // v3.2：排行榜只显示中文名，不显示英文代码/缩写。CoinGecko 返回的是英文名
         // （如 Bitcoin），优先用目录中文名（比特币）；无中文名时去掉括号英文与末尾代码。
         var ce = catalogEntry(c.id);
-        items.push({ symbol:c.id, name:FC.chineseDisplayName(c.name, ce ? ce.nameZh : null), price:c.current_price, change:c.price_change_percentage_24h, category:'crypto', currency:'USD', source:'CoinGecko' });
+        items.push({ symbol:c.id, name:FC.chineseDisplayName(c.name, ce ? ce.nameZh : null), sub: ce ? FC.productSubName(ce) : c.id, price:c.current_price, change:c.price_change_percentage_24h, category:'crypto', currency:'USD', source:'CoinGecko' });
       });
     }
     if(state.fx && state.fx.ok && !isResultStale('fx', state.fx)){
@@ -537,7 +608,7 @@
         var rate = FC.convertCurrency(1, parts[0], parts[1], state.fx.rates);
         if(rate === null){ excludedNoChange++; return; }
         var ce2 = catalogEntry(pair);
-        items.push({ symbol:pair, name: ce2 ? (ce2.nameZh || pair) : pair, price:rate, change:ch, category:'fx', currency:parts[1], source:state.fx.source });
+        items.push({ symbol:pair, name: ce2 ? (ce2.nameZh || pair) : pair, sub: pair, price:rate, change:ch, category:'fx', currency:parts[1], source:state.fx.source });
       });
     }
     if(state.rankQuotes && state.rankQuotes.ok){
@@ -545,7 +616,7 @@
         var q = state.rankQuotes.data[sym];
         var ce3 = catalogEntry(sym);
         if(!ce3){ excludedNoChange++; return; }
-        items.push({ symbol:sym, name:FC.chineseDisplayName(ce3.nameZh || ce3.nameEn || sym, ce3.nameZh), price:q.price, change:q.change, category:ce3.assetClass, currency:ce3.currency || 'USD', source:'Yahoo Finance' });
+        items.push({ symbol:sym, name:FC.chineseDisplayName(ce3.nameZh || ce3.nameEn || sym, ce3.nameZh), sub: FC.productSubName(ce3), price:q.price, change:q.change, category:ce3.assetClass, currency:ce3.currency || 'USD', source:'Yahoo Finance' });
       });
     }
     // 贵金属：gold-api 只给现价、无涨跌幅数据，不进榜（不编造）
@@ -591,7 +662,7 @@
     }
     var list = FC.rankTop(r.items.filter(function(x){ return state.rankFilter === 'all' || x.category === state.rankFilter; }), state.rankTab, 10);
     var rows = list.map(function(x, i){
-      return '<div class="row" data-open="'+esc(x.symbol)+'" style="cursor:pointer"><span>'+(i+1)+'. '+esc(x.name)+'</span><span>'+esc(U.formatNumber(x.price, 2))+' '+esc(x.currency || 'USD')+'</span><span class="'+(x.change>=0?'up':'down')+'">'+U.formatPct(x.change)+'</span></div>';
+      return '<div class="row" data-open="'+esc(x.symbol)+'" style="cursor:pointer"><span class="cell-name"><span class="small muted">'+(i+1)+'.</span> '+nameLinesHtml(x.name, x.sub || x.symbol)+'</span><span>'+esc(U.formatNumber(x.price, 2))+' '+esc(x.currency || 'USD')+'</span><span class="'+(x.change>=0?'up':'down')+'">'+U.formatPct(x.change)+'</span></div>';
     }).join('');
     var note = '';
     if(!list.length){
@@ -602,6 +673,7 @@
       var sources = {};
       list.forEach(function(x){ sources[x.source] = true; });
       note = '<p class="small muted">来源：'+esc(Object.keys(sources).join(' / '))
+        + ((state.markets && state.markets.offline) ? ' · 离线缓存' : '')
         + (r.excludedStale ? ' · 已排除过期标的 '+r.excludedStale+' 个' : '')
         + (r.excludedNoChange ? ' · 已排除无涨跌幅数据的标的 '+r.excludedNoChange+' 个' : '') + '</p>';
     }
@@ -629,7 +701,7 @@
     $('alerts-overview').innerHTML = latest.map(function(a){
       var info = priceInfo(a.symbol);
       var cur = info.price === null ? '价格不可用' : U.formatNumber(info.price, 2);
-      return '<div class="row"><span>'+esc(displayName(a.symbol))+' '+(a.direction==='above'?'≥':'≤')+' '+esc(U.formatNumber(a.target,2))+'</span><span>'+esc(cur)+'</span><span>'+esc(alertStatusLabel(a))+'</span></div>';
+      return '<div class="row"><span class="cell-name">'+nameLinesHtml(displayName(a.symbol), subFor(a.symbol))+' '+(a.direction==='above'?'≥':'≤')+' '+esc(U.formatNumber(a.target,2))+'</span><span>'+esc(cur)+'</span><span>'+esc(alertStatusLabel(a))+'</span></div>';
     }).join('');
   }
   function alertRowHtml(a){
@@ -637,7 +709,7 @@
     var cur = info.price === null ? '价格不可用' : U.formatNumber(info.price, 2);
     var status = FC.alertStatusFromLegacy(a);
     if(state.editingAlertId === String(a.id)){
-      return '<div class="row"><span>'+esc(displayName(a.symbol))+'</span>'
+      return '<div class="row"><span class="cell-name">'+nameLinesHtml(displayName(a.symbol), subFor(a.symbol))+'</span>'
         + '<span><select id="alert-edit-dir"><option value="above"'+(a.direction==='above'?' selected':'')+'>≥ 高于</option><option value="below"'+(a.direction==='below'?' selected':'')+'>≤ 低于</option></select> '
         + '<input id="alert-edit-target" type="number" step="any" value="'+esc(a.target)+'" style="width:110px"></span>'
         + '<span><button class="btn" data-asave="'+esc(a.id)+'">保存</button> <button class="btn secondary" data-acancel>取消</button></span></div>';
@@ -647,7 +719,7 @@
       : (status === 'triggered'
         ? '<button class="btn secondary" data-atoggle="'+esc(a.id)+'">重新启用</button>'
         : '<button class="btn secondary" data-atoggle="'+esc(a.id)+'">暂停</button>');
-    return '<div class="row"><span>'+esc(displayName(a.symbol))+' '+(a.direction==='above'?'≥':'≤')+' '+esc(U.formatNumber(a.target,2))+'</span>'
+    return '<div class="row"><span class="cell-name">'+nameLinesHtml(displayName(a.symbol), subFor(a.symbol))+' '+(a.direction==='above'?'≥':'≤')+' '+esc(U.formatNumber(a.target,2))+'</span>'
       + '<span>当前 '+esc(cur)+' · '+esc(alertStatusLabel(a))+'</span>'
       + '<span>'+toggleBtn+' <button class="btn secondary" data-aedit="'+esc(a.id)+'">编辑</button> <button class="btn danger" data-adel="'+esc(a.id)+'">删除</button></span></div>';
   }
@@ -707,7 +779,8 @@
     list.forEach(function(a){
       if(FC.alertStatusFromLegacy(a) !== 'active') return;
       var info = priceInfo(a.symbol);
-      if(info.price === null || info.price === undefined) return;
+      // 离线缓存价不触发预警（旧价可能误触发；恢复联网取到新鲜价后再检查）
+      if(info.price === null || info.price === undefined || info.cached) return;
       if(FC.checkAlert(info.price, a.target, a.direction)){
         a.status = 'triggered'; a.done = true; changed = true;
         notify('价格预警：'+displayName(a.symbol)+' 已'+(a.direction==='above'?'≥':'≤')+' '+a.target+'，当前 '+U.formatNumber(info.price,2));
@@ -724,15 +797,15 @@
   function holdingRowHtml(h){
     var info = priceInfo(h.symbol);
     if(state.editingHoldingId === String(h.id)){
-      return '<div class="row"><span>'+esc(displayName(h.symbol))+'</span>'
+      return '<div class="row"><span class="cell-name">'+nameLinesHtml(displayName(h.symbol), subFor(h.symbol))+'</span>'
         + '<span>数量 <input id="holding-edit-qty" type="number" step="any" value="'+esc(h.qty)+'" style="width:90px"> 成本 <input id="holding-edit-cost" type="number" step="any" value="'+esc(h.cost)+'" style="width:110px"></span>'
         + '<span><button class="btn" data-hsave="'+esc(h.id)+'">保存</button> <button class="btn secondary" data-hcancel>取消</button></span></div>';
     }
     if(info.price === null || info.price === undefined){
-      return '<div class="row"><span>'+esc(displayName(h.symbol))+' × '+esc(h.qty)+'</span><span class="down">'+esc(info.stale ? '数据过期，请刷新' : (info.error === '价格见图表' ? '无直连价，估值见图表' : '价格不可用，无法估值'))+'</span><span><button class="btn secondary" data-hedit="'+esc(h.id)+'">编辑</button> <button class="btn danger" data-hdel="'+esc(h.id)+'">删除</button></span></div>';
+      return '<div class="row"><span class="cell-name">'+nameLinesHtml(displayName(h.symbol), subFor(h.symbol))+' × '+esc(h.qty)+'</span><span class="down">'+esc(info.stale ? '数据过期，请刷新' : (info.error === '价格见图表' ? '无直连价，估值见图表' : '价格不可用，无法估值'))+'</span><span><button class="btn secondary" data-hedit="'+esc(h.id)+'">编辑</button> <button class="btn danger" data-hdel="'+esc(h.id)+'">删除</button></span></div>';
     }
     var r = FC.calcHolding(h.qty, h.cost, info.price);
-    return '<div class="row"><span>'+esc(displayName(h.symbol))+' × '+esc(h.qty)+'</span><span>现值 '+U.formatNumber(r.value,2)+' USD</span><span class="'+(r.pnl>=0?'up':'down')+'">盈亏 '+U.formatNumber(r.pnl,2)+'（'+U.formatPct(r.returnPct)+'）</span><span><button class="btn secondary" data-hedit="'+esc(h.id)+'">编辑</button> <button class="btn danger" data-hdel="'+esc(h.id)+'">删除</button></span></div>';
+    return '<div class="row"><span class="cell-name">'+nameLinesHtml(displayName(h.symbol), subFor(h.symbol))+' × '+esc(h.qty)+'</span><span>现值 '+U.formatNumber(r.value,2)+' USD</span><span class="'+(r.pnl>=0?'up':'down')+'">盈亏 '+U.formatNumber(r.pnl,2)+'（'+U.formatPct(r.returnPct)+'）</span><span><button class="btn secondary" data-hedit="'+esc(h.id)+'">编辑</button> <button class="btn danger" data-hdel="'+esc(h.id)+'">删除</button></span></div>';
   }
   function renderHoldings(){
     var wrap=$('holdings'); if(!wrap) return;
@@ -808,7 +881,8 @@
     var sym = state.detailSymbol;
     var e = catalogEntry(sym);
     var info = priceInfo(sym);
-    $('detail-name').textContent = displayName(sym) + (e && e.code ? ' (' + e.code + ')' : '');
+    // v3.5.3：详情页标题也两行——中文名 + 英文名/代码
+    $('detail-name').innerHTML = esc(displayName(sym)) + '<br><span class="detail-subname">' + esc(subFor(sym)) + '</span>';
     $('detail-sub').textContent = (e ? categoryLabel(e.assetClass) + ' · ' + (e.exchangeZh || e.exchange || '') + ' · ' + (e.currency || '') : sym);
     if(info.stale){ $('detail-price').textContent = '数据过期，请刷新'; }
     else if(info.price === null || info.price === undefined){ $('detail-price').textContent = info.error === '价格见图表' ? '价格见下方图表' : '价格不可用'; }
@@ -956,16 +1030,45 @@
     // 加密价：同理用缓存
     if(c && c.ok){ state.crypto = c; state.offlineCrypto = false; }
     else {
-      if(!cacheUsed) cacheUsed = applyFxCache();
+      // 只恢复加密价，不盖掉刚取到的新鲜汇率（旧代码全量恢复会盖回缓存汇率）
+      if(!cacheUsed) cacheUsed = applyFxCache({ fx:false });
       if(!cacheUsed.crypto){ state.crypto = c; state.offlineCrypto = false; }
     }
-    state.gold=g; state.silver=s; state.markets=m; state.lastRefresh=new Date();
+    // 贵金属与排行（v3.5.3）：在线失败时用缓存价/缓存排行，只恢复这两部分，
+    // 不动汇率/加密价；无缓存时保留错误对象（显示“不可用”，不编造）
+    if(g && g.ok){ state.gold = g; } else { var cuG = cacheUsed || applyFxCache({ fx:false, crypto:false }); if(!cuG.metals) state.gold = g; }
+    if(s && s.ok){ state.silver = s; } else { var cuS = cacheUsed || applyFxCache({ fx:false, crypto:false }); if(!cuS.metals) state.silver = s; }
+    if(m && m.ok){ state.markets = m; } else { var cuM = cacheUsed || applyFxCache({ fx:false, crypto:false }); if(!cuM.markets) state.markets = m; }
+    state.lastRefresh=new Date();
     saveFxCache(); // 成功取到的写入缓存（失败侧不覆盖旧缓存）
     rebuildConverterList(); renderConverterOptions('from'); renderConverterOptions('to');
     renderConverter(); renderPrices(); renderHoldings(); renderAlertSummary(); renderAlertsFull(); renderRankings(); renderClock(); checkAlerts();
     loadRankQuotes(); // 排行榜 Yahoo 价（5 分钟缓存）：到货后重绘排行榜，不阻塞本次刷新
     if(state.view === 'detail'){ renderDetailHeader(); renderDetailHoldings(); renderDetailAlerts(); }
-    $('refresh-status').textContent='最后刷新：'+U.formatLocalTime(state.lastRefresh)+(state.auto?' · 每 60 秒自动刷新':' · 自动刷新已暂停');
+    updateRefreshStatus();
+  }
+  // 刷新状态行（v3.5.3）：在线正常显示最后刷新时间；离线（没网或走了缓存）
+  // 追加“离线，显示上次缓存数据（缓存于 …）”，不空白、不报错。
+  function offlineCacheNote(){
+    var offline = (typeof navigator !== 'undefined' && navigator.onLine === false)
+      || state.offlineFx || state.offlineCrypto
+      || (state.gold && state.gold.offline) || (state.silver && state.silver.offline)
+      || (state.markets && state.markets.offline);
+    if(!offline) return '';
+    var times = [];
+    [state.fx, state.crypto, state.gold, state.silver, state.markets].forEach(function(s){
+      if(s && s.cacheSavedAt) times.push(new Date(s.cacheSavedAt).getTime());
+    });
+    var oldest = times.length ? new Date(Math.min.apply(null, times)) : null;
+    return '离线，显示上次缓存数据' + (oldest ? '（缓存于 ' + U.formatLocalTime(oldest) + '）' : '');
+  }
+  function updateRefreshStatus(){
+    var el = $('refresh-status'); if(!el) return;
+    var base = state.lastRefresh
+      ? '最后刷新：'+U.formatLocalTime(state.lastRefresh)+(state.auto?' · 每 60 秒自动刷新':' · 自动刷新已暂停')
+      : '尚未刷新';
+    var note = offlineCacheNote();
+    el.textContent = note ? base + ' · ' + note : base;
   }
   function renderAll(){
     renderConverter(); renderPrices(); renderHoldings(); renderAlertSummary(); renderAlertsFull(); renderRankings(); renderClock();
@@ -992,6 +1095,12 @@
 
   async function init(){
     state.settings = loadSettings();
+    // v3.5.3：注册 service worker（离线打开；file:// 与 jsdom 下无
+    // serviceWorker，跳过；注册失败不影响使用）。sw.js 与 index.html 同目录，
+    // 作用域为整个便携版；缓存名带版本号，更新后旧缓存失效。
+    if('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')){
+      try{ navigator.serviceWorker.register('sw.js').catch(function(){}); }catch(e){ /* 注册失败不影响使用 */ }
+    }
     // 恢复上次打开的分类标签（持久化在设置里；非法值由 normalizeSettings 兜底为指数）
     state.activeCategory = getSettings().activeCategory || 'index';
     state.auto = !!state.settings.autoRefresh;
@@ -1008,6 +1117,10 @@
     cur.value=CFG.defaultFrom; to.value=CFG.defaultTo;
     renderConverterOptions('from'); renderConverterOptions('to');
     if(cacheOnEntry.fx || cacheOnEntry.crypto) renderConverter();
+    updateRefreshStatus(); // 离线进入时立即标注“离线，显示上次缓存数据”，不等刷新
+    // 断网/恢复联网：断网只改状态不报错，恢复联网立即重新刷新
+    window.addEventListener('offline', function(){ updateRefreshStatus(); renderAll(); });
+    window.addEventListener('online', function(){ refreshAll(); });
     ['fx-amount','fx-from','fx-to'].forEach(function(id){ $(id).addEventListener('input', renderConverter); $(id).addEventListener('change', renderConverter); });
     ['fx-from-search','fx-to-search'].forEach(function(id){
       var el = $(id); if(!el) return;
